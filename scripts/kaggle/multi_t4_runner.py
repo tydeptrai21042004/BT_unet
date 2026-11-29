@@ -497,7 +497,6 @@ def setup_datasets():
     cross_key=(tuple(SPEC.get('sources',[])),tuple(SPEC.get('targets',[])))
     if SPEC['type']=='cross' and cross_key not in CROSS_CHECKED:
         from src.datasets import build_dataset
-        import hashlib
         hashes={}
         for source in SPEC['sources']:
             for split in ['train','val']:
