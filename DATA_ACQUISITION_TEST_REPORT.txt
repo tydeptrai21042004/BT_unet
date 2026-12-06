@@ -1,0 +1,11 @@
+Repository: BT_unet-main(20261206-062245).zip
+Base commit: b419cf7b3c5626b10ae62a0a68735b3086addd62
+
+Fresh regression run against patched uploaded repository:
+............................................                             [100%]
+44 passed in 23.12s
+
+Tests: test_dataset_acquisition_repair, test_extension324, test_extension300, test_bus_uclm_dataset_support, test_kaggle_auto_dataset_preflight, test_official_auto_download_and_sessions, test_kaggle_ssl_recovery, test_auto_12h_recovery, test_kaggle_11h_runner.
+Plan-only: 324 jobs; SHA256 d32234989e36cffaa22a88eb40c9b511657f87dc709cf81169a82aecb192b4c5. Original plan byte-identical.
+Python syntax compilation: PASS.
+Remote dataset downloads, actual medical data, real PyArrow decoding and GPU training are not verified by these local tests. Run Kaggle VERIFY_ONLY=True first.

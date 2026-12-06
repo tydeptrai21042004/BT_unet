@@ -26,7 +26,7 @@ next_file = work/'BT_UNET_NEXT_EXPERIMENT_AUTO.txt'
 if next_file.exists():
     next_stored = int(next_file.read_text().strip())
     if FIRST_EXPERIMENT < next_stored:
-        raise RuntimeError(f'Experiments through #{next_stored-1} already finished in this session. '
+        raise RuntimeError(f'Queue processed through #{next_stored-1}; some may have been skipped. '
                            f'Set FIRST_EXPERIMENT={next_stored} or start a fresh Kaggle session.')
 if checkout.exists():
     if not (checkout/'.git').is_dir():

@@ -40,6 +40,9 @@ def candidate_urls(dataset: str):
     if dataset not in EXTENDED_DATASETS:
         raise ValueError(f'Unapproved AUTO dataset: {dataset}')
     spec = get_dataset_spec(dataset)
+    if dataset == "isic2018":
+        from scripts.kaggle.auto_acquire import ISIC_OFFICIAL, ISIC_FILES
+        return tuple(ISIC_OFFICIAL + filename for filename in ISIC_FILES)
     if dataset in EXTENDED_DATASETS[len(AUTO_DATASETS):]:
         from scripts.kaggle.auto_acquire import URLS, KAGGLE
         urls = tuple(URLS.get(dataset,())) + (("https://www.kaggle.com/api/v1/datasets/download/"+KAGGLE[dataset],) if dataset in KAGGLE else ())
@@ -107,10 +110,12 @@ def check_sources(datasets=AUTO_DATASETS, *, max_total_seconds=110, probe=probe_
                 selected=probe(url)
                 print('[PREFLIGHT OK]',dataset,url,
                       'TLS verified:',selected.get('https_certificate_verified'),flush=True)
-                break
+                if dataset != 'isic2018': break
             except Exception as error:
                 errors.append(f'{url} :: {error}')
                 print('[PREFLIGHT UNAVAILABLE]',dataset,str(error)[:180],flush=True)
+        if dataset == 'isic2018' and (errors or selected is None):
+            selected = None
         result[dataset] = {
             'available': selected is not None if candidate_urls(dataset) else None,
             'selected': selected,

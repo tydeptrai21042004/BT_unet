@@ -2,13 +2,14 @@
 All candidates must pass the full expected pair count before use.
 """
 from __future__ import annotations
-import argparse, json, re, shutil, sys, tempfile, zipfile
+import argparse, io, json, os, re, shutil, sys, tempfile, zipfile
 from pathlib import Path
 from collections import Counter
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from scripts.prepare_kvasir_seg import _collect_pairs, _find_dataset_root, _maybe_download
-from src.datasets.kvasir_seg_dataset import _resolve_image_mask_dirs, canonical_sample_id
+from src.datasets.kvasir_seg_dataset import (_resolve_image_mask_dirs, canonical_sample_id,
+    looks_like_mask_stem, VALID_IMAGE_EXTENSIONS, KvasirPaths)
 from src.datasets import load_binary_mask
 from PIL import Image
 
@@ -22,63 +23,182 @@ URLS.update({
     'isic2018': ('https://huggingface.co/datasets/medicalai/MedSegDB/resolve/main/ISIC2018.zip',),
 })
 HF_BUS = 'MedOtter/BUS-UCLM'
+HF_BUS_PARQUET = 'https://huggingface.co/datasets/MedOtter/BUS-UCLM/resolve/6a03e79/data/train-00000-of-00001.parquet'
+ISIC_OFFICIAL = 'https://isic-archive.s3.amazonaws.com/challenges/2018/'
+ISIC_FILES = ('ISIC2018_Task1-2_Training_Input.zip', 'ISIC2018_Task1_Training_GroundTruth.zip')
+STRICT_DATASETS = {'bus_uclm', 'isic2018'}
+
+def _strict_dirs(root, name):
+    if name == 'isic2018':
+        dirs = sorted(p for p in root.rglob('*') if p.is_dir())
+        inputs = [p for p in dirs if p.name.lower() == 'isic2018_task1-2_training_input']
+        masks = [p for p in dirs if p.name.lower() == 'isic2018_task1_training_groundtruth']
+        if len(inputs) == len(masks) == 1:
+            return KvasirPaths(inputs[0], masks[0])
+    return _resolve_image_mask_dirs(root)
+
+def _strict_pairs(dirs, name):
+    pattern = r'[a-z]{4}_\d{3}' if name == 'bus_uclm' else r'isic_\d{7}'
+    def index(directory, mask):
+        result = {}
+        for p in sorted(directory.rglob('*')):
+            if not p.is_file() or p.suffix.lower() not in VALID_IMAGE_EXTENSIONS:
+                continue
+            if any(part == '__MACOSX' or part.startswith('.') for part in p.relative_to(directory).parts):
+                continue
+            if dirs.image_dir == dirs.mask_dir and looks_like_mask_stem(p.stem) != mask:
+                continue
+            sid = canonical_sample_id(p.stem)
+            if not re.fullmatch(pattern, sid):
+                raise ValueError(f'{name}: unexpected sample ID {sid} ({p.name})')
+            if sid in result:
+                raise ValueError(f'{name}: duplicate {"mask" if mask else "image"} ID {sid}: {result[sid]} and {p}')
+            result[sid] = p
+        return result
+    images, masks = index(dirs.image_dir, False), index(dirs.mask_dir, True)
+    if images.keys() != masks.keys():
+        raise ValueError(f'{name}: unmatched IDs: missing masks={len(images.keys()-masks.keys())}, missing images={len(masks.keys()-images.keys())}')
+    return [(sid, images[sid], masks[sid]) for sid in sorted(images)]
+
 
 def validate(root, name):
-    dirs = _resolve_image_mask_dirs(root)
+    dirs = _strict_dirs(root, name) if name in STRICT_DATASETS else _resolve_image_mask_dirs(root)
     if dirs is None: raise ValueError('No image/mask folders')
-    pairs = _collect_pairs(dirs.image_dir, dirs.mask_dir)
+    pairs = _strict_pairs(dirs, name) if name in STRICT_DATASETS else _collect_pairs(dirs.image_dir, dirs.mask_dir)
     if len(pairs) != EXPECTED[name]: raise ValueError(f'{name}: expected {EXPECTED[name]} pairs, got {len(pairs)}')
     patients = set(); empty = 0
     for sid, image, mask in pairs:
         with Image.open(image) as im: im.load(); size = im.size
         binary = load_binary_mask(mask)
         if binary.size != size: raise ValueError(f'Image/mask dimension mismatch: {sid}')
-        if not binary.getbbox(): empty += 1
+        if not binary.getbbox():
+            empty += 1
+            if name == "isic2018": raise ValueError(f"Unexpected empty ISIC lesion mask: {sid}")
         if name == 'bus_uclm':
             if not re.fullmatch(r'[a-z]{4}_\d{3}', sid): raise ValueError(f'Unexpected BUS patient/image ID: {sid}')
             patients.add(sid.split('_')[0])
+    if name == 'bus_uclm' and not {'cope','anfo','elco','crci','flka'}.issubset(patients):
+        raise ValueError('BUS missing one or more official test patient IDs')
     if name == 'bus_uclm' and (len(patients) != 38 or empty != 419):
         raise ValueError(f'BUS expected 38 patients and 419 empty masks, got {len(patients)}, {empty}')
     return pairs
 
 def find_root(path, name):
+    # Try the root, then deterministic candidate directories. Do not swallow the
+    # actual validation cause (duplicate IDs, missing masks, invalid dimensions).
     found = _find_dataset_root(path, name)
-    candidates = ([found] if found else []) + [p for p in path.rglob('*') if p.is_dir()]
+    candidates = [path] + ([found] if found else []) + sorted(p for p in path.rglob('*') if p.is_dir())
+    errors = []
     for candidate in dict.fromkeys(candidates):
-        if _resolve_image_mask_dirs(candidate) is None: continue
-        try: validate(candidate, name); return candidate
-        except (ValueError, RuntimeError, OSError): continue
-    raise ValueError(f'No complete {name} layout in {path}')
+        try:
+            validate(candidate, name)
+            return candidate
+        except (ValueError, RuntimeError, OSError) as exc:
+            if str(exc) != 'No image/mask folders':
+                errors.append(f'{candidate}: {exc}')
+    raise ValueError(f'No complete {name} layout in {path}; validation: ' + ' | '.join(errors[:8]))
 
 def unpack(path, target):
+    if not zipfile.is_zipfile(path):
+        raise ValueError(f'Not a valid ZIP archive: {path}')
     target.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path) as z:
         for entry in z.infolist():
-            if not (target / entry.filename).resolve().is_relative_to(target.resolve()):
+            if (entry.external_attr >> 16) & 0o170000 == 0o120000 or not (target / entry.filename).resolve().is_relative_to(target.resolve()):
                 raise ValueError('Unsafe ZIP path')
         z.extractall(target)
     return target
 
-def hf_bus(target):
-    from datasets import load_dataset
-    ds = load_dataset(HF_BUS, split='train')
-    if len(ds) != 683: raise ValueError('Unexpected HF row count')
+def _pil(value):
+    if isinstance(value, Image.Image):
+        return value
+    if isinstance(value, dict) and value.get('bytes') is not None:
+        with Image.open(io.BytesIO(value['bytes'])) as im:
+            return im.copy()
+    raise ValueError('Expected an embedded image, not an external path')
+
+def write_bus_rows(rows, target):
     (target/'images').mkdir(parents=True); (target/'masks').mkdir()
     classes = Counter(); seen = set()
-    for row in ds:
+    for row in rows:
         sid = canonical_sample_id(row['image_id'])
-        if sid in seen or sid.split('_')[0] != str(row['patient_id']).lower(): raise ValueError('Invalid/duplicate patient ID')
-        seen.add(sid); classes[str(row['class_label']).lower()] += 1
-        row['image'].convert('RGB').save(target/'images'/f'{sid}.png')
-        row['mask'].convert('L').save(target/'masks'/f'{sid}.png')
-    if classes != {'normal':419,'benign':174,'malignant':90}: raise ValueError(f'Unexpected BUS classes: {classes}')
+        label = str(row['class_label']).lower()
+        if not re.fullmatch(r'[a-z]{4}_\d{3}', sid) or sid in seen or sid.split('_')[0] != str(row['patient_id']).lower():
+            raise ValueError(f'Invalid/duplicate patient/image ID: {sid}')
+        seen.add(sid); classes[label] += 1
+        image = _pil(row['image']).convert('RGB')
+        mask = _pil(row['mask'])
+        # Mirror already supplies binary L masks; original colored masks need
+        # non-black foreground conversion, not luminance thresholding.
+        if mask.mode in {'RGB', 'RGBA', 'P'}:
+            mask = mask.convert('RGB')
+            mask = mask.point(lambda v: 255 if v else 0).convert('L').point(lambda v: 255 if v else 0)
+        else:
+            mask = mask.convert('L').point(lambda v: 255 if v else 0)
+        if image.size != mask.size or (not bool(mask.getbbox())) != (label == 'normal'):
+            raise ValueError(f'BUS mask/label/dimension mismatch: {sid}, {label}')
+        image.save(target/'images'/f'{sid}.png')
+        mask.save(target/'masks'/f'{sid}.png')
+    if classes != {'normal':419,'benign':174,'malignant':90}:
+        raise ValueError(f'Unexpected BUS classes: {classes}')
     return target
+
+def hf_bus(target):
+    from datasets import load_dataset
+    return write_bus_rows(load_dataset(HF_BUS, split='train'), target)
+
+def parquet_bus(source, target, tmp):
+    import pyarrow.parquet as pq
+    path = _maybe_download(source, tmp/'bus.parquet', verify=True)
+    with path.open('rb') as f:
+        if f.read(4) != b'PAR1': raise ValueError('Downloaded BUS file is not Parquet')
+    pf = pq.ParquetFile(path)
+    if pf.metadata.num_rows != EXPECTED['bus_uclm']:
+        raise ValueError(f'Unexpected Parquet row count: {pf.metadata.num_rows}')
+    rows = (row for batch in pf.iter_batches(batch_size=16, columns=['image','mask','image_id','patient_id','class_label']) for row in batch.to_pylist())
+    return write_bus_rows(rows, target)
+
+def resolve_nested(root, name, tmp):
+    try:
+        return find_root(root, name)
+    except ValueError as initial:
+        errors = [str(initial)]
+    # Copy/extract only ZIPs, each in a separate directory; do not alter input.
+    archives = sorted(root.rglob('*.zip'))
+    extracted = tmp/'nested'
+    for depth in range(3):
+        if not archives: break
+        next_archives = []
+        for i, archive in enumerate(archives):
+            try:
+                out = unpack(archive, extracted/f'{depth}_{i}')
+                next_archives.extend(sorted(out.rglob('*.zip')))
+            except (ValueError, OSError, zipfile.BadZipFile) as exc:
+                errors.append(f'{archive.name}: {exc}')
+        try:
+            return find_root(extracted, name)
+        except ValueError as exc:
+            errors.append(str(exc))
+        archives = next_archives
+    raise ValueError(' | '.join(errors))
+
+def _stage_file(source, dest, tmp):
+    # Link only temporary extraction files; external input remains read-only.
+    if source.resolve().is_relative_to(tmp.resolve()):
+        try:
+            os.link(source, dest)
+            return
+        except OSError: pass
+    shutil.copy2(source, dest)
 
 def acquire(name, cache):
     final = cache/name; receipt = cache/(name+'.json')
     cache.mkdir(parents=True, exist_ok=True)
     if final.is_dir() and receipt.is_file():
-        try: validate(final,name); return json.loads(receipt.read_text())
+        try:
+            metadata = json.loads(receipt.read_text())
+            if name in STRICT_DATASETS and metadata.get('validation_version') != 2: raise ValueError('Old validation receipt')
+            validate(final,name); return metadata
         except Exception: shutil.rmtree(final); receipt.unlink(missing_ok=True)
     sources = []
     local = Path('/kaggle/input')
@@ -90,14 +210,21 @@ def acquire(name, cache):
                     'etis':('etis',), 'isic2018':('isic2018',)}[name]
             if any(t in key for t in tokens):
                 sources.append(('kaggle_input', str(p)))
-    if name == 'bus_uclm': sources += [('hf_dataset', HF_BUS), ('https_zip','https://www.kaggle.com/api/v1/datasets/download/'+KAGGLE[name]), ('kagglehub', KAGGLE[name])]
+    explicit = os.environ.get('BT_ACQUIRE_'+name.upper()+'_SOURCE')
+    if explicit: sources.insert(0, ('local_source', explicit))
+    if name == 'bus_uclm': sources += [('hf_parquet', HF_BUS_PARQUET), ('hf_dataset', HF_BUS), ('https_zip','https://www.kaggle.com/api/v1/datasets/download/'+KAGGLE[name]), ('kagglehub', KAGGLE[name])]
+    elif name == 'isic2018':
+        sources += [('isic_official_pair', ISIC_OFFICIAL), ('https_zip', 'https://www.kaggle.com/api/v1/datasets/download/tschandl/isic2018-challenge-task1-data-segmentation')]
+        # MedSegDB is much smaller than the official archives and may be
+        # preprocessed. Require explicit consent; never silently change inputs.
+        if os.environ.get('BT_ALLOW_ISIC_MEDSEGDB') == '1':
+            sources += [('https_zip', u) for u in URLS[name]]
     elif name == 'kvasir_instrument': sources += [('kagglehub', KAGGLE[name])] + [('https_zip', u) for u in URLS[name]] + [('https_zip','https://www.kaggle.com/api/v1/datasets/download/'+KAGGLE[name])]
     else:
         if name in KAGGLE:
             sources += [('https_zip','https://www.kaggle.com/api/v1/datasets/download/'+KAGGLE[name])]
         sources += [('https_zip', u) for u in URLS.get(name,())]
         if name in KAGGLE: sources += [('kagglehub', KAGGLE[name])]
-        if name=='isic2018': sources += [('isic_official_pair','https://isic-challenge-data.s3.amazonaws.com/2018/')]
 
     errors = []
     for kind, source in sources:
@@ -105,30 +232,31 @@ def acquire(name, cache):
         try:
             with tempfile.TemporaryDirectory(dir=cache) as td:
                 tmp = Path(td)
-                if kind == 'hf_dataset': root = hf_bus(tmp/'hf')
+                if kind == 'hf_parquet': root = parquet_bus(source, tmp/'hf', tmp)
+                elif kind == 'hf_dataset': root = hf_bus(tmp/'hf')
                 elif kind == 'kagglehub':
                     import kagglehub
                     root = Path(kagglehub.dataset_download(source))
                 elif kind == 'isic_official_pair':
                     root=tmp/'isic'; root.mkdir()
-                    for label, filename in [('images','ISIC2018_Task1-2_Training_Input.zip'),('masks','ISIC2018_Task1_Training_GroundTruth.zip')]:
-                        unpack(_maybe_download(source+filename,tmp/filename,verify=True),root/label)
+                    for filename in ISIC_FILES:
+                        archive = _maybe_download(source+filename,tmp/filename,verify=True)
+                        unpack(archive, root)
+                        archive.unlink()
                 elif kind == 'https_zip': root = unpack(_maybe_download(source,tmp/'source.zip',verify=True),tmp/'extracted')
-                else: root = Path(source)
-                try: root = find_root(root,name)
-                except ValueError:
-                    archives = list(root.rglob('*.zip'))
-                    if len(archives)!=1: raise
-                    root = find_root(unpack(archives[0],tmp/'nested'),name)
+                else:
+                    root = Path(source)
+                    if root.is_file(): root = unpack(root, tmp/'local_extract')
+                root = resolve_nested(root, name, tmp)
                 pairs = validate(root,name)
                 staged = tmp/'canonical'; (staged/'images').mkdir(parents=True); (staged/'masks').mkdir()
                 for sid, image, mask in pairs:
-                    shutil.copy2(image,staged/'images'/f'{sid}{image.suffix.lower()}')
-                    shutil.copy2(mask,staged/'masks'/f'{sid}{mask.suffix.lower()}')
+                    _stage_file(image,staged/'images'/f'{sid}{image.suffix.lower()}',tmp)
+                    _stage_file(mask,staged/'masks'/f'{sid}{mask.suffix.lower()}',tmp)
                 validate(staged,name)
                 if final.exists(): shutil.rmtree(final)
                 staged.rename(final)
-                result = {'source':kind,'location':source,'path':str(final),'pairs':len(pairs),'failed_sources':errors}
+                result = {'source':kind,'location':source,'path':str(final),'pairs':len(pairs),'failed_sources':errors,'validation_version':2}
                 receipt.write_text(json.dumps(result,indent=2)); return result
         except Exception as e:
             errors.append(f'{kind} {source}: {e}'); print('[ACQUIRE FAILED]',errors[-1],flush=True)

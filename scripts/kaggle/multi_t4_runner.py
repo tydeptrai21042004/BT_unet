@@ -371,10 +371,11 @@ def setup_datasets():
         zip_path=os.getenv('BT_DATA_'+dataset.upper()+'_ZIP')
         if SCOPE == 'AUTO' and not (source_path or zip_path):
             if dataset in {'bus_uclm','kvasir_instrument','cvc_clinicdb','cvc_colondb','etis','isic2018'}:
-                cache=SESSION_DATA/'automatic_sources'
-                run_cmd([sys.executable,'scripts/kaggle/auto_acquire.py','--dataset',dataset,'--cache',str(cache)],cwd=REPO,max_seconds=1800,name='acquire_'+dataset)
+                cache=Path(os.environ.get('BT_AUTO_ACQUIRE_CACHE', str(SESSION_DATA/'automatic_sources')))
+                run_cmd([sys.executable,'scripts/kaggle/auto_acquire.py','--dataset',dataset,'--cache',str(cache)],cwd=REPO,max_seconds=7200 if dataset=='isic2018' else 1800,name='acquire_'+dataset)
                 receipt=json.loads((cache/(dataset+'.json')).read_text())
                 args+=['--source-dir',receipt['path']]
+                if dataset in {'bus_uclm','isic2018'}: args+=['--skip-raw-copy','--force']
                 RUN_META.setdefault('dataset_provenance',{})[dataset]=receipt
             else:
                 from scripts.kaggle.dataset_preflight import candidate_urls
@@ -705,6 +706,12 @@ DATASET_META = {}
 # Keep skipped job identifiers separate from successfully completed ones.
 AUTO_SOURCE_URLS = {}
 AUTO_UNAVAILABLE = {}
+# Explicit protocol exclusion, never counted as complete and never renumbered.
+_excluded = {d.strip() for d in os.environ.get('BT_AUTO_EXCLUDE_DATASETS','').split(',') if d.strip()}
+if _excluded:
+    if SCOPE != 'AUTO' or not _excluded.issubset({'bus_uclm','isic2018'} & AUTO_DATASETS):
+        raise ValueError('BT_AUTO_EXCLUDE_DATASETS supports only BUS-UCLM/ISIC-2018 present in AUTO')
+    AUTO_UNAVAILABLE.update({d:'explicitly excluded from revised protocol by user' for d in _excluded})
 
 CROSS_CHECKED = set()
 CALIBRATION_CACHE = {}
@@ -988,7 +995,7 @@ def run_multi_session():
             continue
         print('\n'+'='*70,flush=True)
         print(f'[EXPERIMENT {index+1}/{len(QUEUE)}] {spec["id"]}',flush=True)
-        print(f'[COUNTER] completed_global={index} next_experiment={index+1}',flush=True)
+        print(f'[COUNTER] processed_queue_positions={index} next_experiment={index+1}',flush=True)
         print('[SESSION ELAPSED]',round((time.monotonic()-START)/3600,2),'h',flush=True)
         try:
             hard_check(extra=1800)
