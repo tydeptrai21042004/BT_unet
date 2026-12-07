@@ -15,19 +15,13 @@ def _write_stack(path: Path, values: list[int]) -> None:
     frames[0].save(path, save_all=True, append_images=frames[1:])
 
 
-def test_only_isbi2012_is_retained_from_the_two_challenge_entries() -> None:
-    assert "isbi2012" in DATASET_SPECS
-    assert "isbi2012" in SUPPORTED_BINARY_SEG_DATASETS
-    assert "isic2018" not in DATASET_SPECS
-    assert "isic2018" not in SUPPORTED_BINARY_SEG_DATASETS
+def test_both_challenge_entries_are_registered_in_auto324() -> None:
+    for name in ('isbi2012', 'isic2018'):
+        assert name in DATASET_SPECS
+        assert name in SUPPORTED_BINARY_SEG_DATASETS
     assert normalize_dataset_name("ISBI-2012-challenge") == "isbi2012"
     assert get_dataset_spec("isbi2012").canonical_dir == "ISBI2012"
-    try:
-        normalize_dataset_name("isic2018")
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("ISIC 2018 must no longer be registered")
+    assert normalize_dataset_name("isic2018") == "isic2018"
 
 
 def test_prepare_isbi2012_multipage_tiff_stacks(tmp_path: Path) -> None:

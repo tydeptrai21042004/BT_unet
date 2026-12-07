@@ -370,24 +370,11 @@ def setup_datasets():
         source_path=os.getenv('BT_DATA_'+dataset.upper()+'_SOURCE')
         zip_path=os.getenv('BT_DATA_'+dataset.upper()+'_ZIP')
         if SCOPE == 'AUTO' and not (source_path or zip_path):
-            if dataset in {'bus_uclm','kvasir_instrument','cvc_clinicdb','cvc_colondb','etis','isic2018'}:
-                cache=Path(os.environ.get('BT_AUTO_ACQUIRE_CACHE', str(SESSION_DATA/'automatic_sources')))
-                run_cmd([sys.executable,'scripts/kaggle/auto_acquire.py','--dataset',dataset,'--cache',str(cache)],cwd=REPO,max_seconds=7200 if dataset=='isic2018' else 1800,name='acquire_'+dataset)
-                receipt=json.loads((cache/(dataset+'.json')).read_text())
-                args+=['--source-dir',receipt['path']]
-                if dataset in {'bus_uclm','isic2018'}: args+=['--skip-raw-copy','--force']
-                RUN_META.setdefault('dataset_provenance',{})[dataset]=receipt
-            else:
-                from scripts.kaggle.dataset_preflight import candidate_urls
-                errors=[]
-                for url in candidate_urls(dataset):
-                    try:
-                        run_cmd(args+['--download-url',url,'--force'],cwd=REPO,max_seconds=900,name='prepare_'+dataset,env=dict(os.environ, BT_AUTO_DATASET_TLS_FALLBACK='1'))
-                        RUN_META.setdefault('dataset_provenance',{})[dataset]={'source':'https','url':url}
-                        break
-                    except (RuntimeError, ValueError) as e: errors.append(str(e))
-                else: raise RuntimeError('All dataset sources failed: '+' | '.join(errors))
-                args=None
+            cache=Path(os.environ.get('BT_AUTO_ACQUIRE_CACHE', str(SESSION_DATA/'automatic_sources')))
+            run_cmd([sys.executable,'scripts/kaggle/auto_acquire.py','--dataset',dataset,'--cache',str(cache)],cwd=REPO,max_seconds=7200 if dataset=='isic2018' else 3600,name='acquire_'+dataset)
+            receipt=json.loads((cache/(dataset+'.json')).read_text())
+            args+=['--source-dir',receipt['path'],'--skip-raw-copy','--force']
+            RUN_META.setdefault('dataset_provenance',{})[dataset]=receipt
         if source_path:
             args+=['--source-dir',source_path]
             RUN_META.setdefault('dataset_provenance',{})[dataset]={'source':'explicit_source_dir','path':source_path}
@@ -407,7 +394,7 @@ def setup_datasets():
             download_env=os.environ.copy()
             download_env['BT_AUTO_DATASET_TLS_FALLBACK']='1'
         if args is not None: run_cmd(args,cwd=REPO,max_seconds=1800 if SCOPE=='AUTO' else 3600,name='prepare_'+dataset,env=download_env)
-        if SCOPE=='AUTO' and dataset in {'kvasir_instrument','bus_uclm','cvc_clinicdb','cvc_colondb','etis','isic2018'}:
+        if SCOPE=='AUTO':
             from scripts.kaggle.auto_acquire import EXPECTED
             metadata=DATA/'processed'/dataset/'metadata.csv'
             with metadata.open(newline='',encoding='utf-8') as f: count=len(list(csv.DictReader(f)))

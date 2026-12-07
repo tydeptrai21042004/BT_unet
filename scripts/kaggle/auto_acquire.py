@@ -1,4 +1,4 @@
-"""Acquire the two original datasets without manual Kaggle input or credentials on HF.
+"""Acquire the nine AUTO datasets with validated source fallback.
 All candidates must pass the full expected pair count before use.
 """
 from __future__ import annotations
@@ -7,16 +7,19 @@ from pathlib import Path
 from collections import Counter
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from scripts.prepare_kvasir_seg import _collect_pairs, _find_dataset_root, _maybe_download
+from scripts.prepare_kvasir_seg import _find_dataset_root, _maybe_download, _find_isbi2012_stacks, _expand_isbi2012_stacks
 from src.datasets.kvasir_seg_dataset import (_resolve_image_mask_dirs, canonical_sample_id,
     looks_like_mask_stem, VALID_IMAGE_EXTENSIONS, KvasirPaths)
 from src.datasets import load_binary_mask
 from PIL import Image
 
-EXPECTED = {'kvasir_instrument': 590, 'bus_uclm': 683, 'cvc_clinicdb':612, 'cvc_colondb':380, 'etis':196, 'isic2018':2594}
-KAGGLE = {'kvasir_instrument':'debeshjha1/kvasirinstrument', 'bus_uclm':'orvile/bus-uclm-breast-ultrasound-dataset', 'cvc_clinicdb':'balraj98/cvcclinicdb', 'cvc_colondb':'longvil/cvc-colondb', 'etis':'nguyenvoquocduong/etis-laribpolypdb'}
+EXPECTED = {'kvasir_seg': 1000, 'hyper_kvasir_seg': 1000, 'isbi2012': 30, 'kvasir_instrument': 590, 'bus_uclm': 683, 'cvc_clinicdb':612, 'cvc_colondb':380, 'etis':196, 'isic2018':2594}
+KAGGLE = {'kvasir_seg':'debeshjha1/kvasirseg', 'kvasir_instrument':'debeshjha1/kvasirinstrument', 'bus_uclm':'orvile/bus-uclm-breast-ultrasound-dataset', 'cvc_clinicdb':'balraj98/cvcclinicdb', 'cvc_colondb':'longvil/cvc-colondb', 'etis':'nguyenvoquocduong/etis-laribpolypdb'}
 URLS = {'kvasir_instrument': ('https://datasets.simula.no/downloads/kvasir-instrument.zip', 'https://huggingface.co/datasets/medicalai/MedSegDB/resolve/main/Kvasir_Instrument.zip')}
 URLS.update({
+    'kvasir_seg': ('https://datasets.simula.no/downloads/kvasir-seg.zip',),
+    'hyper_kvasir_seg': ('https://datasets.simula.no/downloads/hyper-kvasir/hyper-kvasir-segmented-images.zip', 'https://huggingface.co/datasets/SimulaMet-HOST/HyperKvasir/resolve/main/hyper-kvasir-segmented-images.zip'),
+    'isbi2012': ('https://downloads.imagej.net/ISBI-2012-challenge.zip',),
     'cvc_clinicdb': ('https://huggingface.co/datasets/medicalai/MedSegDB/resolve/main/CVC_ClinicDB.zip','https://www.kaggle.com/api/v1/datasets/download/orvile/cvc-clinicdb'),
     'cvc_colondb': ('https://drive.google.com/file/d/1Y2z7FD5p5y31vkZwQQomXFRB0HutHyao/view?usp=sharing',),
     'etis': ('https://drive.google.com/file/d/1Y2z7FD5p5y31vkZwQQomXFRB0HutHyao/view?usp=sharing',),
@@ -38,7 +41,7 @@ def _strict_dirs(root, name):
     return _resolve_image_mask_dirs(root)
 
 def _strict_pairs(dirs, name):
-    pattern = r'[a-z]{4}_\d{3}' if name == 'bus_uclm' else r'isic_\d{7}'
+    pattern = {'bus_uclm': r'[a-z]{4}_\d{3}', 'isic2018': r'isic_\d{7}'}.get(name)
     def index(directory, mask):
         result = {}
         for p in sorted(directory.rglob('*')):
@@ -49,7 +52,7 @@ def _strict_pairs(dirs, name):
             if dirs.image_dir == dirs.mask_dir and looks_like_mask_stem(p.stem) != mask:
                 continue
             sid = canonical_sample_id(p.stem)
-            if not re.fullmatch(pattern, sid):
+            if pattern and not re.fullmatch(pattern, sid):
                 raise ValueError(f'{name}: unexpected sample ID {sid} ({p.name})')
             if sid in result:
                 raise ValueError(f'{name}: duplicate {"mask" if mask else "image"} ID {sid}: {result[sid]} and {p}')
@@ -61,16 +64,23 @@ def _strict_pairs(dirs, name):
     return [(sid, images[sid], masks[sid]) for sid in sorted(images)]
 
 
+def _binary_mask(path, name):
+    if name == 'bus_uclm':
+        with Image.open(path) as mask:
+            return mask.convert('RGB').point(lambda v: 255 if v else 0).convert('L').point(lambda v: 255 if v else 0)
+    return load_binary_mask(path)
+
 def validate(root, name):
     dirs = _strict_dirs(root, name) if name in STRICT_DATASETS else _resolve_image_mask_dirs(root)
     if dirs is None: raise ValueError('No image/mask folders')
-    pairs = _strict_pairs(dirs, name) if name in STRICT_DATASETS else _collect_pairs(dirs.image_dir, dirs.mask_dir)
+    pairs = _strict_pairs(dirs, name)
     if len(pairs) != EXPECTED[name]: raise ValueError(f'{name}: expected {EXPECTED[name]} pairs, got {len(pairs)}')
     patients = set(); empty = 0
     for sid, image, mask in pairs:
         with Image.open(image) as im: im.load(); size = im.size
-        binary = load_binary_mask(mask)
-        if binary.size != size: raise ValueError(f'Image/mask dimension mismatch: {sid}')
+        binary = _binary_mask(mask, name)
+        if binary.size != size and not (name == 'bus_uclm' and not binary.getbbox()):
+            raise ValueError(f'Image/mask dimension mismatch: {sid}: {size} != {binary.size}')
         if not binary.getbbox():
             empty += 1
             if name == "isic2018": raise ValueError(f"Unexpected empty ISIC lesion mask: {sid}")
@@ -106,6 +116,10 @@ def unpack(path, target):
         for entry in z.infolist():
             if (entry.external_attr >> 16) & 0o170000 == 0o120000 or not (target / entry.filename).resolve().is_relative_to(target.resolve()):
                 raise ValueError('Unsafe ZIP path')
+        required = sum(entry.file_size for entry in z.infolist())
+        free = shutil.disk_usage(target).free
+        if required > free:
+            raise OSError(f'Insufficient disk for ZIP: need {required/1024**3:.2f} GiB, free {free/1024**3:.2f} GiB')
         z.extractall(target)
     return target
 
@@ -135,6 +149,10 @@ def write_bus_rows(rows, target):
             mask = mask.point(lambda v: 255 if v else 0).convert('L').point(lambda v: 255 if v else 0)
         else:
             mask = mask.convert('L').point(lambda v: 255 if v else 0)
+        # A genuinely empty normal mask has no spatial geometry to distort.
+        if label == 'normal' and not mask.getbbox() and image.size != mask.size:
+            print('[BUS EMPTY MASK SIZE]', sid, mask.size, '->', image.size, flush=True)
+            mask = Image.new('L', image.size, 0)
         if image.size != mask.size or (not bool(mask.getbbox())) != (label == 'normal'):
             raise ValueError(f'BUS mask/label/dimension mismatch: {sid}, {label}')
         image.save(target/'images'/f'{sid}.png')
@@ -159,6 +177,12 @@ def parquet_bus(source, target, tmp):
     return write_bus_rows(rows, target)
 
 def resolve_nested(root, name, tmp):
+    if name == 'isbi2012':
+        stacks = _find_isbi2012_stacks(root)
+        if stacks:
+            out = tmp/'isbi_slices'
+            _expand_isbi2012_stacks(*stacks, out)
+            return find_root(out, name)
     try:
         return find_root(root, name)
     except ValueError as initial:
@@ -176,6 +200,12 @@ def resolve_nested(root, name, tmp):
             except (ValueError, OSError, zipfile.BadZipFile) as exc:
                 errors.append(f'{archive.name}: {exc}')
         try:
+            if name == 'isbi2012':
+                stacks = _find_isbi2012_stacks(extracted)
+                if stacks:
+                    out = tmp/'isbi_slices'
+                    _expand_isbi2012_stacks(*stacks, out)
+                    return find_root(out, name)
             return find_root(extracted, name)
         except ValueError as exc:
             errors.append(str(exc))
@@ -197,17 +227,19 @@ def acquire(name, cache):
     if final.is_dir() and receipt.is_file():
         try:
             metadata = json.loads(receipt.read_text())
-            if name in STRICT_DATASETS and metadata.get('validation_version') != 2: raise ValueError('Old validation receipt')
-            validate(final,name); return metadata
+            if metadata.get('validation_version') != 3: raise ValueError('Old validation receipt')
+            validate(final,name); metadata['path'] = str(final); return metadata
         except Exception: shutil.rmtree(final); receipt.unlink(missing_ok=True)
     sources = []
     local = Path('/kaggle/input')
     if local.is_dir():
-        for p in local.iterdir():
+        # Support Kaggle's owner/dataset nested input layout as well.
+        for p in sorted(list(local.iterdir()) + [q for d in local.iterdir() if d.is_dir() for q in d.iterdir()]):
             key = re.sub(r'[^a-z0-9]','',p.name.lower())
-            tokens={'kvasir_instrument':('kvasirinstrument',), 'bus_uclm':('busuclm',),
+            tokens={'kvasir_seg':('kvasirseg',), 'hyper_kvasir_seg':('hyperkvasir',), 'isbi2012':('isbi2012',), 'kvasir_instrument':('kvasirinstrument',), 'bus_uclm':('busuclm',),
                     'cvc_clinicdb':('cvcclinicdb','clinicdb'), 'cvc_colondb':('cvccolondb','colondb'),
                     'etis':('etis',), 'isic2018':('isic2018',)}[name]
+            if name == 'kvasir_seg' and 'hyper' in key: continue
             if any(t in key for t in tokens):
                 sources.append(('kaggle_input', str(p)))
     explicit = os.environ.get('BT_ACQUIRE_'+name.upper()+'_SOURCE')
@@ -219,6 +251,10 @@ def acquire(name, cache):
         # preprocessed. Require explicit consent; never silently change inputs.
         if os.environ.get('BT_ALLOW_ISIC_MEDSEGDB') == '1':
             sources += [('https_zip', u) for u in URLS[name]]
+    elif name in {'kvasir_seg','hyper_kvasir_seg','isbi2012'}:
+        sources += [('https_zip', u) for u in URLS[name]]
+        if name in KAGGLE:
+            sources += [('https_zip','https://www.kaggle.com/api/v1/datasets/download/'+KAGGLE[name]), ('kagglehub', KAGGLE[name])]
     elif name == 'kvasir_instrument': sources += [('kagglehub', KAGGLE[name])] + [('https_zip', u) for u in URLS[name]] + [('https_zip','https://www.kaggle.com/api/v1/datasets/download/'+KAGGLE[name])]
     else:
         if name in KAGGLE:
@@ -252,11 +288,19 @@ def acquire(name, cache):
                 staged = tmp/'canonical'; (staged/'images').mkdir(parents=True); (staged/'masks').mkdir()
                 for sid, image, mask in pairs:
                     _stage_file(image,staged/'images'/f'{sid}{image.suffix.lower()}',tmp)
+                    if name == 'bus_uclm':
+                        with Image.open(image) as im: size = im.size
+                        binary = _binary_mask(mask, name)
+                        if binary.size != size and not binary.getbbox():
+                            print('[BUS EMPTY MASK SIZE]', sid, binary.size, '->', size, flush=True)
+                            binary = Image.new('L',size,0)
+                        binary.save(staged/'masks'/f'{sid}.png')
+                        continue
                     _stage_file(mask,staged/'masks'/f'{sid}{mask.suffix.lower()}',tmp)
                 validate(staged,name)
                 if final.exists(): shutil.rmtree(final)
                 staged.rename(final)
-                result = {'source':kind,'location':source,'path':str(final),'pairs':len(pairs),'failed_sources':errors,'validation_version':2}
+                result = {'source':kind,'location':source,'path':str(final),'pairs':len(pairs),'failed_sources':errors,'validation_version':3}
                 receipt.write_text(json.dumps(result,indent=2)); return result
         except Exception as e:
             errors.append(f'{kind} {source}: {e}'); print('[ACQUIRE FAILED]',errors[-1],flush=True)

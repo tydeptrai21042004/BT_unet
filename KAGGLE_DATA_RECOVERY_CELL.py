@@ -8,7 +8,7 @@ PINNED_COMMIT = ''  # Set to NEW GitHub commit after uploading this patch, not b
 FIRST_EXPERIMENT = 94
 LAST_EXPERIMENT = 105
 VERIFY_ONLY = True  # Change to False to verify then run the selected range.
-VERIFY_DATASETS = ['bus_uclm', 'isic2018']  # Used in verify-only mode.
+VERIFY_DATASETS = ['kvasir_seg','hyper_kvasir_seg','isbi2012','kvasir_instrument','bus_uclm','cvc_clinicdb','cvc_colondb','etis','isic2018']  # Used in verify-only mode.
 EXCLUDE_DATASETS = []  # Explicit fallback only: ['bus_uclm'] and/or ['isic2018'].
 SESSION_HOURS = 11.5
 EXPECTED_PLAN_SHA = 'd32234989e36cffaa22a88eb40c9b511657f87dc709cf81169a82aecb192b4c5'
@@ -32,6 +32,7 @@ print('[COMMIT]',COMMIT,flush=True)
 subprocess.run([sys.executable,'-m','pip','install','-q','-r','requirements.txt','-r','requirements/revision.txt'],cwd=REPO,check=True)
 os.environ['BT_KAGGLE_WORKDIR']=str(WORK)
 os.environ['BT_AUTO_ACQUIRE_CACHE']=str(CACHE)
+os.environ.setdefault('BT_AUTO_DATASET_TLS_FALLBACK','0')
 os.environ['BT_UNET_COMMIT']=COMMIT
 os.environ['BT_AUTO_EXCLUDE_DATASETS']=','.join(EXCLUDE_DATASETS)
 os.environ['BT_T4_MONOTONIC_START']=str(STARTED)
@@ -43,7 +44,7 @@ assert EXPECTED_PLAN_SHA in plan.stdout and 'PLAN ONLY AUTO jobs 324' in plan.st
 with (WORK/'BT_UNET_PLAN_AUTO.csv').open(newline='') as f: rows=list(csv.DictReader(f))
 assert len(rows)==324 and len({r['id'] for r in rows})==324
 requested=set(VERIFY_DATASETS) if VERIFY_ONLY else {r['dataset'] for r in rows[FIRST_EXPERIMENT-1:LAST_EXPERIMENT]}
-selected=(requested & {'bus_uclm','isic2018'})-set(EXCLUDE_DATASETS)
+selected=requested-set(EXCLUDE_DATASETS)
 print('[VALIDATE]',sorted(selected),'[EXPLICIT EXCLUSIONS]',EXCLUDE_DATASETS,flush=True)
 print('[FREE DISK GiB]',round(shutil.disk_usage(CACHE).free/1024**3,1),flush=True)
 if selected:

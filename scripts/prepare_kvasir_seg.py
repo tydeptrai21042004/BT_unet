@@ -518,6 +518,10 @@ def main() -> None:
     if not args.skip_raw_copy:
         _copy_raw_pairs(pairs, raw_root / "images", raw_root / "masks")
 
+    if args.force:
+        for directory in (processed_images, processed_masks):
+            if directory.exists(): shutil.rmtree(directory)
+
     metadata_rows: List[dict] = []
     for sample_id, image_path, mask_path in pairs:
         out_image = processed_images / f"{sample_id}.png"
