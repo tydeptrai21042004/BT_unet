@@ -35,6 +35,7 @@ parser.add_argument('--plan-only', action='store_true')
 parser.add_argument('--extend-300', action='store_true', help='Append 135 jobs to immutable AUTO-165 queue')
 parser.add_argument('--rerun-proposal', action='store_true', help='Use versioned AUTO-324 queue with revised proposal in all related runs')
 parser.add_argument('--reuse-dir', type=Path, help='Directory of prior verified AUTO session ZIPs; skip already completed IDs')
+parser.add_argument('--allow-dataset-skips', action='store_true', help='Opt in to advancing past failed acquisition; default stops at the first missing experiment')
 parser.add_argument('--strict-baselines', action='store_true', help='Stop rather than run specialized paper-aligned reimplementations')
 args = parser.parse_args()
 if args.rerun_proposal: args.extend_300 = True
@@ -143,7 +144,7 @@ def install_code():
         raise RuntimeError('Git commit mismatch: rerun with same pinned commit')
     RUN_META['source_mode']='real_github_clone'
     model_paths=[str(p.relative_to(REPO)) for p in (REPO/'src/models').rglob('*.py')]
-    tracked=sorted(set(required+model_paths))
+    tracked=sorted(set(required+model_paths+['scripts/kaggle/auto_acquire.py','scripts/kaggle/multi_t4_runner.py','scripts/prepare_kvasir_seg.py']))
     RUN_META['source_code_hashes']={p:hashlib.sha256((REPO/p).read_bytes()).hexdigest()
         for p in tracked if (REPO/p).is_file() }
     RUN_META['fidelity_patch_sha256']='already_in_git_no_runtime_patch'
@@ -1004,6 +1005,8 @@ def run_multi_session():
                     setup_datasets()
                 except (RuntimeError,FileNotFoundError,ValueError,TimeoutError) as data_error:
                     if isinstance(data_error,TimeoutError) and remaining()<CLEANUP_RESERVE+1800: raise
+                    if not args.allow_dataset_skips:
+                        raise RuntimeError(f'DATASET_BLOCKED experiment {index+1}: {data_error}') from data_error
                     # This is a dataset acquisition/parsing problem, NOT a
                     # completed experiment. Do not retry the same dead URL 80x.
                     # Failed sources are recorded as skipped, never completed.
@@ -1109,7 +1112,7 @@ def run_multi_session():
             break
         finally:
             _save_queue(status)
-    if status['next_index'] == end and end < len(QUEUE): status['stop_reason']='requested_interval_completed'
+    if status['next_index'] == end and end < len(QUEUE): status['stop_reason']='requested_interval_with_skips' if status.get('skipped_jobs') else 'requested_interval_completed'
     if status['next_index'] == len(QUEUE):
         status['stop_reason']='queue_processed_with_skips' if status.get('skipped_jobs') else 'all_jobs_completed'
     _save_queue(status)
@@ -1152,6 +1155,9 @@ def run_multi_session():
     # cell. Budget deferrals are expected and still exit successfully.
     if (status.get('stop_reason') or '').startswith(('blocked_or_failed:', 'shared_setup_failed:')):
         raise SystemExit(1)
+    if status.get('skipped_jobs'):
+        print('[INCOMPLETE] Skipped experiment numbers:', [j['number'] for j in status['skipped_jobs']], flush=True)
+        raise SystemExit(2)
 
 if __name__=='__main__':
     run_multi_session()

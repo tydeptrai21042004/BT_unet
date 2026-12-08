@@ -26,10 +26,23 @@ URLS.update({
     'isic2018': ('https://huggingface.co/datasets/medicalai/MedSegDB/resolve/main/ISIC2018.zip',),
 })
 HF_BUS = 'MedOtter/BUS-UCLM'
-HF_BUS_PARQUET = 'https://huggingface.co/datasets/MedOtter/BUS-UCLM/resolve/6a03e79/data/train-00000-of-00001.parquet'
+HF_BUS_PARQUET = 'https://huggingface.co/datasets/MedOtter/BUS-UCLM/resolve/6a03e79e8790e2af214271e74594b95e8b873ffd/data/train-00000-of-00001.parquet'
 ISIC_OFFICIAL = 'https://isic-archive.s3.amazonaws.com/challenges/2018/'
 ISIC_FILES = ('ISIC2018_Task1-2_Training_Input.zip', 'ISIC2018_Task1_Training_GroundTruth.zip')
 STRICT_DATASETS = {'bus_uclm', 'isic2018'}
+BUS_RESIZE_ENV = 'BT_BUS_ALLOW_FRAME_RESIZE'
+
+
+def _bus_frame_resize_enabled():
+    return os.environ.get(BUS_RESIZE_ENV) == '1'
+
+
+def _bus_mismatch_record(sid, image_size, mask):
+    return {'sample_id': sid, 'image_size': list(image_size),
+            'mask_size': list(mask.size), 'empty_mask': not bool(mask.getbbox()),
+            'policy': 'empty_mask_recreate' if not mask.getbbox() else
+                      'independent_full_frame_nearest_resize_at_preprocessing'}
+
 
 def _strict_dirs(root, name):
     if name == 'isic2018':
@@ -70,7 +83,7 @@ def _binary_mask(path, name):
             return mask.convert('RGB').point(lambda v: 255 if v else 0).convert('L').point(lambda v: 255 if v else 0)
     return load_binary_mask(path)
 
-def validate(root, name):
+def validate(root, name, *, dimension_audit=None):
     dirs = _strict_dirs(root, name) if name in STRICT_DATASETS else _resolve_image_mask_dirs(root)
     if dirs is None: raise ValueError('No image/mask folders')
     pairs = _strict_pairs(dirs, name)
@@ -79,8 +92,11 @@ def validate(root, name):
     for sid, image, mask in pairs:
         with Image.open(image) as im: im.load(); size = im.size
         binary = _binary_mask(mask, name)
-        if binary.size != size and not (name == 'bus_uclm' and not binary.getbbox()):
-            raise ValueError(f'Image/mask dimension mismatch: {sid}: {size} != {binary.size}')
+        if binary.size != size:
+            if name != 'bus_uclm' or (binary.getbbox() and not _bus_frame_resize_enabled()):
+                raise ValueError(f'Image/mask dimension mismatch: {sid}: {size} != {binary.size}')
+            if dimension_audit is not None:
+                dimension_audit.append(_bus_mismatch_record(sid, size, binary))
         if not binary.getbbox():
             empty += 1
             if name == "isic2018": raise ValueError(f"Unexpected empty ISIC lesion mask: {sid}")
@@ -153,7 +169,7 @@ def write_bus_rows(rows, target):
         if label == 'normal' and not mask.getbbox() and image.size != mask.size:
             print('[BUS EMPTY MASK SIZE]', sid, mask.size, '->', image.size, flush=True)
             mask = Image.new('L', image.size, 0)
-        if image.size != mask.size or (not bool(mask.getbbox())) != (label == 'normal'):
+        if (image.size != mask.size and not _bus_frame_resize_enabled()) or (not bool(mask.getbbox())) != (label == 'normal'):
             raise ValueError(f'BUS mask/label/dimension mismatch: {sid}, {label}')
         image.save(target/'images'/f'{sid}.png')
         mask.save(target/'masks'/f'{sid}.png')
@@ -163,7 +179,7 @@ def write_bus_rows(rows, target):
 
 def hf_bus(target):
     from datasets import load_dataset
-    return write_bus_rows(load_dataset(HF_BUS, split='train'), target)
+    return write_bus_rows(load_dataset(HF_BUS, split='train', revision='6a03e79e8790e2af214271e74594b95e8b873ffd'), target)
 
 def parquet_bus(source, target, tmp):
     import pyarrow.parquet as pq
@@ -221,13 +237,26 @@ def _stage_file(source, dest, tmp):
         except OSError: pass
     shutil.copy2(source, dest)
 
+def cached_isic_archive(url, archive_dir):
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    dest = archive_dir / url.rsplit('/', 1)[-1]
+    if dest.exists() and not zipfile.is_zipfile(dest): dest.unlink()
+    if not dest.exists(): _maybe_download(url, dest, verify=True)
+    if not zipfile.is_zipfile(dest):
+        dest.unlink(missing_ok=True)
+        raise ValueError(f'Invalid official ISIC ZIP: {url}')
+    return dest
+
+
 def acquire(name, cache):
     final = cache/name; receipt = cache/(name+'.json')
     cache.mkdir(parents=True, exist_ok=True)
     if final.is_dir() and receipt.is_file():
         try:
             metadata = json.loads(receipt.read_text())
-            if metadata.get('validation_version') != 3: raise ValueError('Old validation receipt')
+            if metadata.get('validation_version') != 4: raise ValueError('Old validation receipt')
+            if name == 'bus_uclm' and metadata.get('bus_frame_resize_enabled') != _bus_frame_resize_enabled():
+                raise ValueError('BUS geometry policy changed')
             validate(final,name); metadata['path'] = str(final); return metadata
         except Exception: shutil.rmtree(final); receipt.unlink(missing_ok=True)
     sources = []
@@ -276,15 +305,21 @@ def acquire(name, cache):
                 elif kind == 'isic_official_pair':
                     root=tmp/'isic'; root.mkdir()
                     for filename in ISIC_FILES:
-                        archive = _maybe_download(source+filename,tmp/filename,verify=True)
-                        unpack(archive, root)
-                        archive.unlink()
+                        archive = cached_isic_archive(source+filename, cache/'official_isic_archives')
+                        try: unpack(archive, root)
+                        except zipfile.BadZipFile:
+                            archive.unlink(missing_ok=True)
+                            raise
                 elif kind == 'https_zip': root = unpack(_maybe_download(source,tmp/'source.zip',verify=True),tmp/'extracted')
                 else:
                     root = Path(source)
                     if root.is_file(): root = unpack(root, tmp/'local_extract')
                 root = resolve_nested(root, name, tmp)
-                pairs = validate(root,name)
+                dimension_audit = []
+                pairs = validate(root,name,dimension_audit=dimension_audit)
+                if dimension_audit:
+                    for item in dimension_audit:
+                        print('[BUS GEOMETRY AUDIT]', json.dumps(item), flush=True)
                 staged = tmp/'canonical'; (staged/'images').mkdir(parents=True); (staged/'masks').mkdir()
                 for sid, image, mask in pairs:
                     _stage_file(image,staged/'images'/f'{sid}{image.suffix.lower()}',tmp)
@@ -300,8 +335,14 @@ def acquire(name, cache):
                 validate(staged,name)
                 if final.exists(): shutil.rmtree(final)
                 staged.rename(final)
-                result = {'source':kind,'location':source,'path':str(final),'pairs':len(pairs),'failed_sources':errors,'validation_version':3}
-                receipt.write_text(json.dumps(result,indent=2)); return result
+                result = {'source':kind,'location':source,'path':str(final),'pairs':len(pairs),'failed_sources':errors,'validation_version':4}
+                if name == 'bus_uclm':
+                    result.update(bus_frame_resize_enabled=_bus_frame_resize_enabled(),
+                                  bus_dimension_audit=dimension_audit,
+                                  bus_geometry_warning='Nonempty mismatches require overlay verification before publication.' if any(not x['empty_mask'] for x in dimension_audit) else None)
+                receipt.write_text(json.dumps(result,indent=2))
+                if name == 'isic2018': shutil.rmtree(cache/'official_isic_archives', ignore_errors=True)
+                return result
         except Exception as e:
             errors.append(f'{kind} {source}: {e}'); print('[ACQUIRE FAILED]',errors[-1],flush=True)
     raise RuntimeError('All original-dataset sources failed: '+' | '.join(errors))

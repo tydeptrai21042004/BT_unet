@@ -1,0 +1,7 @@
+Final targeted test run: 21 test cases reached 100% without failures.
+.....................                                                    [100%]
+21 passed in 57.00s
+
+New model smoke suite: 5 BUS-UCLM and 11 ISIC2018 dataset-model combinations; 683 and 2594 synthetic pairs fully scanned at 64x64, batch size 2, actual fair model configs, strong training augmentation, optimizer update and evaluation forward.
+Real downloads: curl DNS resolution failed for huggingface.co and isic-archive.s3.amazonaws.com. CUDA unavailable (CPU-only PyTorch). Parquet decoding of live file, real dataset alignment, and 352x352 batch-6 GPU training remain unverified. A larger combined test invocation timed out after the first three new tests; the targeted rerun below is the completed set.
+Plan identical byte-for-byte to uploaded original. SHA256: 164df4b1b7a6d0f47e975f7635f35a14e42f6aada38d969bbb154f00b12b9bb2
