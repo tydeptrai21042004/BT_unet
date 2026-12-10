@@ -16,6 +16,7 @@ class DatasetSpec:
 
 
 DATASET_SPECS = {
+    "ph2": DatasetSpec(name="ph2", aliases=("ph2", "ph-2", "ph_2"), canonical_dir="PH2", official_source_url="https://www.fc.up.pt/addi/ph2%20database.html", description="PH2 dermoscopy: 200 expert lesion masks."),
     "isic2018": DatasetSpec(name="isic2018", aliases=("isic2018", "isic-2018", "isic_2018"),
         canonical_dir="ISIC2018", default_download_url="https://huggingface.co/datasets/medicalai/MedSegDB/resolve/main/ISIC2018.zip",
         official_source_url="https://challenge.isic-archive.com/data/", description="ISIC 2018 Task 1 skin lesion segmentation, labeled training set."),

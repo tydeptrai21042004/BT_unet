@@ -1,3 +1,7 @@
+## Current recommended experiment schedule: AUTO-402
+
+Use [AUTO402_README.md](AUTO402_README.md) and `BT_UNet_KAGGLE_AUTO_402.py` for the eight-dataset, 402-entry study. The previous schedules remain available for historical reproducibility; attach old session ZIPs to reuse compatible results.
+
 # BT U-Net benchmark repository
 
 This repository keeps one active proposal method:

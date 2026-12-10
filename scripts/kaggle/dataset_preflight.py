@@ -33,7 +33,7 @@ OFFICIAL_MIRRORS = {
     ),
 }
 AUTO_DATASETS = ('kvasir_seg', 'kvasir_instrument', 'isbi2012', 'hyper_kvasir_seg', 'bus_uclm')
-EXTENDED_DATASETS = AUTO_DATASETS + ('cvc_clinicdb','cvc_colondb','etis','isic2018')
+EXTENDED_DATASETS = AUTO_DATASETS + ('cvc_clinicdb','cvc_colondb','etis','isic2018','ph2')
 
 
 def candidate_urls(dataset: str):

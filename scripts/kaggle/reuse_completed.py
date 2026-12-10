@@ -9,6 +9,13 @@ from scripts.kaggle.results_export import MAIN, EXTRA
 from scripts.kaggle.metric_policy import finite, recover_summary_metrics
 
 def compatible_plan(source, current):
+    if len(current)==402:
+        if source==current: return True
+        if len(source) not in (165,300,324,441,477): return False
+        legacy_size=300 if len(source)<=300 else 324 if len(source)==324 else 441
+        legacy_path=Path(__file__).resolve().parents[2]/f'BT_UNET_PLAN_AUTO_{legacy_size}.csv'
+        with legacy_path.open(newline='') as f: legacy=list(csv.DictReader(f))
+        return source[:min(len(source),legacy_size)]==legacy[:min(len(source),legacy_size)]
     if len(source) in (165,300,324,441) and source == current[:len(source)]:
         return True
     if len(current)==441 and len(source)==477 and source[:441]==current:
@@ -52,7 +59,7 @@ def read_archives(directory, current_plan, current_specs=None):
                 if mapped is None:
                     continue  # old proposal or retired comparison, never import into revised queue
                 target_n,target=mapped
-                if expected!=target: raise ValueError(f'Current plan metadata mismatch for {n}')
+                if {k:v for k,v in expected.items() if k!='experiment_number'}!={k:v for k,v in target.items() if k!='experiment_number'}: raise ValueError(f'Current plan metadata mismatch for {n}')
                 if current_specs is not None and evidence['experiment']!=current_specs[target_n-1]: raise ValueError(f'Full experiment configuration mismatch for {n}')
                 if expected['id'].startswith('h2__') and evidence['experiment'].get('fourier_hermitian_constraint') is not True:
                     raise ValueError(f'Missing revised operator provenance for {n}')
@@ -121,3 +128,20 @@ def import_rows(directory, plan_csv, compact_root, current_specs=None):
         existing.write_text(json.dumps(row,indent=2)+'\n')
         (dest/'reuse_provenance.json').write_text(json.dumps(provenance,indent=2)+'\n')
     return set(rows)
+
+
+def audit_dataset_identity(compact_root, dataset, current_metadata):
+    """Check known archive fingerprints before a new AUTO-402 comparison."""
+    keys=('split_membership_sha256','dataset_content_sha256')
+    missing=0
+    for path in sorted(Path(compact_root).glob('*/reuse_provenance.json')):
+        evidence=json.loads(path.read_text())['source_provenance']
+        if evidence.get('experiment',{}).get('dataset')!=dataset: continue
+        old=evidence.get('training_run',{})
+        for key in keys:
+            before=old.get(key,{}).get(dataset)
+            after=current_metadata.get(key,{}).get(dataset)
+            if before is None or after is None: missing+=1; continue
+            if before!=after:
+                raise ValueError(f'Archived dataset fingerprint mismatch: {dataset} {key} in {path.parent.name}; preserve old result and resolve source/split before training')
+    if missing: print(f'[REUSE AUDIT] {dataset}: {missing} unavailable historical fingerprints; comparisons remain provisional.',flush=True)

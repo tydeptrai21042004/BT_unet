@@ -13,7 +13,7 @@ from src.datasets.kvasir_seg_dataset import (_resolve_image_mask_dirs, canonical
 from src.datasets import load_binary_mask
 from PIL import Image
 
-EXPECTED = {'kvasir_seg': 1000, 'hyper_kvasir_seg': 1000, 'isbi2012': 30, 'kvasir_instrument': 590, 'bus_uclm': 683, 'cvc_clinicdb':612, 'cvc_colondb':380, 'etis':196, 'isic2018':2594}
+EXPECTED = {'kvasir_seg': 1000, 'hyper_kvasir_seg': 1000, 'isbi2012': 30, 'kvasir_instrument': 590, 'bus_uclm': 683, 'cvc_clinicdb':612, 'cvc_colondb':380, 'etis':196, 'isic2018':2594, 'ph2':200}
 KAGGLE = {'kvasir_seg':'debeshjha1/kvasirseg', 'kvasir_instrument':'debeshjha1/kvasirinstrument', 'bus_uclm':'orvile/bus-uclm-breast-ultrasound-dataset', 'cvc_clinicdb':'balraj98/cvcclinicdb', 'cvc_colondb':'longvil/cvc-colondb', 'etis':'nguyenvoquocduong/etis-laribpolypdb'}
 URLS = {'kvasir_instrument': ('https://datasets.simula.no/downloads/kvasir-instrument.zip', 'https://huggingface.co/datasets/medicalai/MedSegDB/resolve/main/Kvasir_Instrument.zip')}
 URLS.update({
@@ -25,6 +25,8 @@ URLS.update({
     'etis': ('https://drive.google.com/file/d/1Y2z7FD5p5y31vkZwQQomXFRB0HutHyao/view?usp=sharing',),
     'isic2018': ('https://huggingface.co/datasets/medicalai/MedSegDB/resolve/main/ISIC2018.zip',),
 })
+from scripts.kaggle.ph2_acquire import ZENODO as PH2_ZENODO, KAGGLE as PH2_KAGGLE
+URLS['ph2'] = (PH2_ZENODO, PH2_KAGGLE)
 HF_BUS = 'MedOtter/BUS-UCLM'
 HF_BUS_PARQUET = 'https://huggingface.co/datasets/MedOtter/BUS-UCLM/resolve/6a03e79e8790e2af214271e74594b95e8b873ffd/data/train-00000-of-00001.parquet'
 ISIC_OFFICIAL = 'https://isic-archive.s3.amazonaws.com/challenges/2018/'
@@ -249,6 +251,9 @@ def cached_isic_archive(url, archive_dir):
 
 
 def acquire(name, cache):
+    if name=='ph2':
+        from scripts.kaggle.ph2_acquire import acquire_ph2
+        return acquire_ph2(cache,_maybe_download,unpack)
     final = cache/name; receipt = cache/(name+'.json')
     cache.mkdir(parents=True, exist_ok=True)
     if final.is_dir() and receipt.is_file():

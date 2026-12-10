@@ -38,7 +38,9 @@ parser.add_argument('--reuse-dir', type=Path, help='Directory of prior verified 
 parser.add_argument('--allow-dataset-skips', action='store_true', help='Opt in to advancing past failed acquisition; default stops at the first missing experiment')
 parser.add_argument('--strict-baselines', action='store_true', help='Stop rather than run specialized paper-aligned reimplementations')
 parser.add_argument('--unified-441', action='store_true', help='Append only the 117 missing baseline runs to AUTO-324')
+parser.add_argument('--unified-402', action='store_true', help='Exclude BUS-UCLM and ISIC2018; retain all other jobs and add PH2')
 args = parser.parse_args()
+if args.unified_402: args.unified_441 = True
 if args.unified_441: args.rerun_proposal = True
 if args.rerun_proposal: args.extend_300 = True
 PAPER_METRICS_COMPACT_V2 = True  # Kaggle bootstrap requires the new results-only format
@@ -372,9 +374,13 @@ def setup_datasets():
         args=[sys.executable,'scripts/prepare_dataset.py','--dataset',dataset,'--data-root',str(DATA),'--image-size',str(SPEC['image_size'])]
         source_path=os.getenv('BT_DATA_'+dataset.upper()+'_SOURCE')
         zip_path=os.getenv('BT_DATA_'+dataset.upper()+'_ZIP')
-        if SCOPE == 'AUTO' and not (source_path or zip_path):
+        if SCOPE == 'AUTO' and (dataset=='ph2' or not (source_path or zip_path)):
             cache=Path(os.environ.get('BT_AUTO_ACQUIRE_CACHE', str(SESSION_DATA/'automatic_sources')))
-            run_cmd([sys.executable,'scripts/kaggle/auto_acquire.py','--dataset',dataset,'--cache',str(cache)],cwd=REPO,max_seconds=7200 if dataset=='isic2018' else 3600,name='acquire_'+dataset)
+            acquire_env=os.environ.copy()
+            if dataset=='ph2' and (source_path or zip_path):
+                acquire_env['BT_ACQUIRE_PH2_SOURCE']=source_path or zip_path
+            run_cmd([sys.executable,'scripts/kaggle/auto_acquire.py','--dataset',dataset,'--cache',str(cache)],cwd=REPO,max_seconds=7200 if dataset=='isic2018' else 3600,name='acquire_'+dataset,env=acquire_env)
+            if dataset=='ph2': source_path=zip_path=None
             receipt=json.loads((cache/(dataset+'.json')).read_text())
             args+=['--source-dir',receipt['path'],'--skip-raw-copy','--force']
             RUN_META.setdefault('dataset_provenance',{})[dataset]=receipt
@@ -412,6 +418,7 @@ def setup_datasets():
                 raise RuntimeError('Expected 1000 prepared Kvasir-SEG pairs, got '+str(len(rows)))
             print('[DATA] Prepared Kvasir-SEG: 1000 image-mask pairs',flush=True)
         split_args=[sys.executable,'scripts/make_splits.py','--dataset',dataset,'--data-root',str(DATA),'--image-size',str(SPEC['image_size']),'--seed','42']
+        if dataset=='ph2': split_args+=['--ph2-labels',str(Path(receipt['path'])/'diagnoses.json')]
         if dataset in {'isbi2012','cvc_clinicdb','cvc_colondb','etis'}:split_args+=['--strategy','contiguous']
         run_cmd(split_args,cwd=REPO,max_seconds=600,name='split_'+dataset)
         # Optional externally reviewed official / patient-level manifests. If present,
@@ -426,7 +433,7 @@ def setup_datasets():
                 shutil.copyfile(src,DATA/'splits'/dataset/(part+'.txt'))
             RUN_META.setdefault('split_protocol',{})[dataset]='user_supplied_grouped_or_official'
         else:
-            RUN_META.setdefault('split_protocol',{})[dataset]=('patient_grouped_seed42_author_test_prefixes' if dataset=='bus_uclm' else ('contiguous_exploratory_not_patient_grouped' if dataset in {'cvc_clinicdb','cvc_colondb','etis'} else 'contiguous' if dataset=='isbi2012' else 'exploratory_random_image_split_seed42'))
+            RUN_META.setdefault('split_protocol',{})[dataset]=('diagnosis_stratified_seed42' if dataset=='ph2' else 'patient_grouped_seed42_author_test_prefixes' if dataset=='bus_uclm' else ('contiguous_exploratory_not_patient_grouped' if dataset in {'cvc_clinicdb','cvc_colondb','etis'} else 'contiguous' if dataset=='isbi2012' else 'exploratory_random_image_split_seed42'))
         if SCOPE == 'AUTO' and EXTEND_300:
             # Record immutable content and membership fingerprints once per acquired dataset.
             from src.datasets import build_dataset
@@ -689,6 +696,10 @@ if args.extend_300:
         from scripts.kaggle.extension441 import extend_jobs
         QUEUE=extend_jobs(QUEUE)
     AUTO_DATASETS=AUTO_DATASETS.union(NEW_DATASETS)
+    if args.unified_402:
+        from scripts.kaggle.extension402 import revise_jobs as revise_402, BUDGETS
+        QUEUE=revise_402(QUEUE)
+        AUTO_DATASETS=frozenset(BUDGETS)
     QUEUE_SHA256=hashlib.sha256(json.dumps(QUEUE,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 assert len({x['id'] for x in QUEUE}) == len(QUEUE)
 assert all(x['epochs'] in (30,50,100) and x['batch_size']==6 and x['image_size']==352 for x in QUEUE)
@@ -710,7 +721,7 @@ CROSS_CHECKED = set()
 CALIBRATION_CACHE = {}
 JOB_START = START
 EVAL_AND_OUTPUT_RESERVE = 1800
-SESSION = BASE / ('BT_UNET_MULTI_' + SCOPE + ('_H2_441' if args.unified_441 else '_H2' if args.rerun_proposal else '') + '_from_' + str(START_INDEX+1 if args.one_based else START_INDEX))
+SESSION = BASE / ('BT_UNET_MULTI_' + SCOPE + ('_H2_402' if args.unified_402 else '_H2_441' if args.unified_441 else '_H2' if args.rerun_proposal else '') + '_from_' + str(START_INDEX+1 if args.one_based else START_INDEX))
 SESSION_LOG = SESSION/'session_status.json'
 SESSION_REPO = REPO_ROOT
 SESSION_DATA = SESSION/'data'
@@ -817,7 +828,7 @@ def bundle_session(status):
             raise RuntimeError('Cannot bundle missing/invalid completed archive: '+str(a))
     first=START_INDEX+1
     last=status['next_index']
-    target=BASE/f'BT_UNET_SESSION_{SCOPE}_{"H2_441_" if args.unified_441 else "H2_" if args.rerun_proposal else ""}{first:04d}_TO_{last:04d}.zip'
+    target=BASE/f'BT_UNET_SESSION_{SCOPE}_{"H2_402_" if args.unified_402 else "H2_441_" if args.unified_441 else "H2_" if args.rerun_proposal else ""}{first:04d}_TO_{last:04d}.zip'
     if target.exists():
         raise FileExistsError('Session bundle already exists; not overwriting: '+str(target))
     # A second copy is needed while making a single ZIP. Keep the per-job ZIPs
@@ -1022,6 +1033,9 @@ def run_multi_session():
                     continue
             else:
                 setup_datasets()
+            if args.unified_402:
+                from scripts.kaggle.reuse_completed import audit_dataset_identity
+                audit_dataset_identity(COMPACT_RESULTS,SPEC['dataset'],RUN_META)
             train,ckpt,evals,config,config_path=make_job()
             _preflight(train,config,ckpt,evals)
             RUN_META['status']='training'

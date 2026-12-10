@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from scripts.kaggle.metric_policy import BOUNDARY, RELIABILITY, EXTENDED_DATASETS, finite, is_main
+from scripts.kaggle.metric_policy import BOUNDARY, RELIABILITY, EXTENDED_DATASETS, EXTENDED_DATASETS_402, finite, is_main
 from scripts.kaggle.results_export import MAIN
 
 PANELS = [('441-experiments', 5, MAIN), ('441-experiments-boundary', 1, BOUNDARY),
@@ -27,10 +27,12 @@ def read_csv(path):
 
 
 def fill(source, rows, plan):
-    if len(plan) != 441:
-        raise ValueError('Expected 441-entry plan')
+    if len(plan) not in (402,441):
+        raise ValueError('Expected 402- or 441-entry plan')
+    panels=[(label.replace("441",str(len(plan))),prefix,metrics) for label,prefix,metrics in PANELS]
+    extended=EXTENDED_DATASETS_402 if len(plan)==402 else EXTENDED_DATASETS
     expected = {i:p for i,p in enumerate(plan,1)}
-    ext_ids = {i for i,p in expected.items() if p['dataset'] in EXTENDED_DATASETS and is_main(p)}
+    ext_ids = {i for i,p in expected.items() if p['dataset'] in extended and is_main(p)}
     data = {}
     for r in rows:
         n = int(r['experiment_number'])
@@ -54,7 +56,7 @@ def fill(source, rows, plan):
             raise ValueError(f'Manuscript row IDs do not match policy in {label}')
         return start, end, block, found
     conflicts = set()
-    for label,prefix,metrics in PANELS:
+    for label,prefix,metrics in panels:
         _,_,_,found = get_rows(source,label,prefix,metrics)
         for n,(_,parts) in found.items():
             r = data.get(n,{})
@@ -64,7 +66,7 @@ def fill(source, rows, plan):
                 if old and finite(old) and finite(r.get(k)) and abs(float(old)-float(r[k])) > 5e-7:
                     conflicts.add(n)
     filled=0
-    for label,prefix,metrics in PANELS:
+    for label,prefix,metrics in panels:
         start,end,block,found = get_rows(source,label,prefix,metrics)
         for n,(m,parts) in reversed(list(found.items())):
             r = data.get(n,{})
@@ -84,10 +86,11 @@ def main():
     ap.add_argument('--tex',required=True,type=Path)
     ap.add_argument('--results',required=True,type=Path)
     ap.add_argument('--output',required=True,type=Path)
+    ap.add_argument('--plan402',action='store_true')
     a=ap.parse_args()
     if a.tex.resolve()==a.output.resolve():
         raise ValueError('Use a new output file to preserve the original manuscript')
-    output,filled,conflicts=fill(a.tex.read_text(encoding='utf-8'),read_csv(a.results),read_csv(ROOT/'BT_UNET_PLAN_AUTO_441.csv'))
+    output,filled,conflicts=fill(a.tex.read_text(encoding='utf-8'),read_csv(a.results),read_csv(ROOT/f'BT_UNET_PLAN_AUTO_{402 if a.plan402 else 441}.csv'))
     a.output.write_text(output,encoding='utf-8')
     print('New numeric cells:',filled,'Conflicting runs left unchanged:',conflicts)
     if conflicts: raise SystemExit(2)

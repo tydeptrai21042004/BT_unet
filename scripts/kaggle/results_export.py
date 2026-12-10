@@ -185,7 +185,7 @@ def update_reports(base, compact_root, plan):
         lines.append('% Experiment #{:d}: {}'.format(int(row['experiment_number']), row['experiment_id']))
         lines.append('% Dice & IoU & Precision & Recall & MAE & Loss: ' + values)
     (base / f'BT_UNET_PAPER_VALUES_{suffix}.tex').write_text('\n'.join(lines) + '\n', encoding='utf-8')
-    if len(plan) == 441:
+    if len(plan) in (402,441):
         from scripts.kaggle.metric_policy import write_policy_reports
         write_policy_reports(base, plan, filled)
     return complete

@@ -13,6 +13,8 @@ from scripts.kaggle.extension441 import BUDGETS, BASELINES
 
 CORE_DATASETS = ('kvasir_seg', 'hyper_kvasir_seg', 'kvasir_instrument', 'isbi2012', 'bus_uclm')
 EXTENDED_DATASETS = ('cvc_clinicdb', 'cvc_colondb', 'etis', 'isic2018')
+CORE_DATASETS_402 = tuple(d for d in CORE_DATASETS if d!='bus_uclm')
+EXTENDED_DATASETS_402 = tuple(d for d in EXTENDED_DATASETS if d!='isic2018') + ('ph2',)
 BOUNDARY = EXTRA[:9]
 RELIABILITY = EXTRA[9:]
 
@@ -20,7 +22,7 @@ RELIABILITY = EXTRA[9:]
 def required_metrics(dataset):
     if dataset in CORE_DATASETS:
         return MAIN
-    if dataset in EXTENDED_DATASETS:
+    if dataset in EXTENDED_DATASETS or dataset=='ph2':
         return MAIN + EXTRA
     raise ValueError(f'Unknown AUTO-441 dataset: {dataset}')
 
@@ -33,6 +35,9 @@ def finite(value):
 
 
 def is_main(spec):
+    if spec['dataset']=='ph2':
+        from scripts.kaggle.extension402 import main_run
+        return main_run(spec)
     return (spec['dataset'] in BUDGETS and spec['model'] in (*BASELINES, 'dapr_unet')
             and int(spec['epochs']) == BUDGETS[spec['dataset']]
             and (spec['type'] == 'standard' or
@@ -41,11 +46,14 @@ def is_main(spec):
 
 def write_policy_reports(base, plan, rows):
     """Write a fixed main-benchmark metric set per dataset and an audit queue."""
-    if len(plan) != 441 or len(rows) != 441:
-        raise ValueError('Metric policy applies to the complete AUTO-441 plan')
+    if len(plan) not in (402,441) or len(rows) != len(plan):
+        raise ValueError('Metric policy requires complete AUTO-402 or AUTO-441 plan')
+    budgets=BUDGETS
+    if len(plan)==402:
+        from scripts.kaggle.extension402 import BUDGETS as budgets
     base = Path(base)
     coverage, audit = [], []
-    for dataset in BUDGETS:
+    for dataset in budgets:
         metrics = required_metrics(dataset)
         matched = [(s,r) for s,r in zip(plan, rows) if s['dataset'] == dataset and is_main(s)]
         expected = {(m,seed) for m in (*BASELINES,'dapr_unet') for seed in (42,1337,2024)}

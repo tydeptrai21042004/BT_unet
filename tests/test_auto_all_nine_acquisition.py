@@ -7,7 +7,7 @@ from scripts.kaggle.verify_problem_datasets import check_one
 
 
 def test_all_nine_datasets_have_acquisition_routes():
-    assert len(a.EXPECTED) == 9
+    assert len(a.EXPECTED) == 10 and a.EXPECTED['ph2']==200  # 9 historical routes + PH2
     assert set(a.EXPECTED) <= set(a.URLS) | set(a.KAGGLE)
 
 

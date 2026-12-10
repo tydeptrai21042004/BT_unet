@@ -41,11 +41,17 @@ def merge_revised_results(input_dir, output_dir, total=324):
     (output_dir/'MERGE_PROVENANCE_AUTO.json').write_text(json.dumps({'plan':f'AUTO-{total}-H2','completed_count':len(reused),'missing_count':len(plan)-len(reused),'experiment_sources':evidence},indent=2)+'\n')
     with (output_dir/'BT_UNET_PAPER_RESULTS_AUTO.csv').open(newline='') as f: return list(csv.DictReader(f))
 
-def merge_paper_results(input_dir, output_dir, *, allow_mixed_commits=False, revised_plan=False, unified_plan=False):
+def _archive_total(path):
+    with zipfile.ZipFile(path) as z:
+        return json.loads(z.read('session_bundle_manifest.json')).get('total_experiments')
+
+def merge_paper_results(input_dir, output_dir, *, allow_mixed_commits=False, revised_plan=False, unified_plan=False, plan402=False):
     input_dir, output_dir=Path(input_dir),Path(output_dir)
     archives=sorted(input_dir.glob('BT_UNET_SESSION_AUTO_*.zip'))
     if not archives:
         raise FileNotFoundError('No BT_UNET_SESSION_AUTO_*.zip archives found')
+    if plan402 or any(_archive_total(a)==402 for a in archives):
+        return merge_revised_results(input_dir,output_dir,402)
     for archive in archives:
         with zipfile.ZipFile(archive) as z:
             if json.loads(z.read('session_bundle_manifest.json')).get('total_experiments') in (441,477):
@@ -163,8 +169,9 @@ def main():
     ap.add_argument('--allow-mixed-commits',action='store_true')
     ap.add_argument('--revised-plan',action='store_true',help='Merge unchanged legacy baselines and versioned AUTO-324 runs')
     ap.add_argument('--unified-plan',action='store_true',help='Export all 441 entries even when only earlier archives exist')
+    ap.add_argument('--plan402',action='store_true',help='Merge all compatible archives into AUTO-402')
     args=ap.parse_args()
-    merge_paper_results(args.input_dir,args.output_dir,allow_mixed_commits=args.allow_mixed_commits,revised_plan=args.revised_plan,unified_plan=args.unified_plan)
+    merge_paper_results(args.input_dir,args.output_dir,allow_mixed_commits=args.allow_mixed_commits,revised_plan=args.revised_plan,unified_plan=args.unified_plan,plan402=args.plan402)
 
 
 if __name__=='__main__':

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import random
 import sys
 from pathlib import Path
@@ -81,6 +82,7 @@ def parse_args() -> argparse.Namespace:
             "slice order and is recommended for adjacent-volume datasets such as ISBI 2012."
         ),
     )
+    parser.add_argument("--ph2-labels", type=Path, default=None, help="Validated PH2 diagnosis JSON; required for PH2")
     parser.add_argument("--output-dir", type=str, default=None, help="Defaults to <data-root>/splits/<dataset> so multiple datasets can coexist.")
     return parser.parse_args()
 
@@ -97,7 +99,16 @@ def main() -> None:
     if len(ids) < 3:
         raise RuntimeError(f"Need at least 3 samples to create train/val/test splits, found {len(ids)}")
 
-    if dataset_name == "bus_uclm":
+    if dataset_name == "ph2":
+        from scripts.kaggle.ph2_acquire import validate_labels
+        if args.ph2_labels is None: raise ValueError('PH2 requires validated --ph2-labels')
+        labels=validate_labels(json.loads(args.ph2_labels.read_text()),ids)
+        train_ids,val_ids,test_ids=[],[],[]
+        for code in (0,1,2):
+            a,b,c=_split_ids([sid for sid in ids if labels[sid]==code],args.train_ratio,args.val_ratio,args.seed)
+            train_ids.extend(a); val_ids.extend(b); test_ids.extend(c)
+        train_ids.sort(); val_ids.sort(); test_ids.sort()
+    elif dataset_name == "bus_uclm":
         groups = sorted({sid.split("_")[0] for sid in ids})
         if len(groups) != 38:
             raise ValueError(f"BUS-UCLM requires 38 patient groups; found {len(groups)}")
