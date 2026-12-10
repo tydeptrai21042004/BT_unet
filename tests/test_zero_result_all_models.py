@@ -5,7 +5,7 @@ from scripts.kaggle import auto_acquire as a
 from scripts.kaggle.verify_problem_datasets import check_one
 from test_dataset_acquisition_repair import bus_rows, isic_archives
 
-@pytest.mark.parametrize('name,count,models',[('bus_uclm',683,5),('isic2018',2594,11)])
+@pytest.mark.parametrize('name,count,models',[('bus_uclm',683,13),('isic2018',2594,13)])
 def test_all_scheduled_models(name,count,models,tmp_path,monkeypatch):
     if name=='bus_uclm':
         monkeypatch.setattr(a,'parquet_bus',lambda source,target,tmp:a.write_bus_rows(bus_rows(),target))

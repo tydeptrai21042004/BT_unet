@@ -47,9 +47,13 @@ def check_loaders(name, work, splits, image_size, *, full_scan=False, smoke_devi
         x, y = batch['image'].to(device), batch['mask'].to(device)
         configs = ['unet', 'dapr_hermitian']
         if all_models:
-            with (ROOT/'BT_UNET_PLAN_AUTO_324.csv').open(newline='') as f:
-                names = list(dict.fromkeys(r['model'] for r in csv.DictReader(f) if r['dataset']==name))
-            configs = ['dapr_hermitian' if n=='dapr_unet' else n for n in names]
+            if (ROOT/'BT_UNET_PLAN_AUTO_441.csv').is_file():
+                from scripts.kaggle.extension441 import BASELINES
+                configs = [*BASELINES, 'dapr_hermitian']
+            else:
+                with (ROOT/'BT_UNET_PLAN_AUTO_324.csv').open(newline='') as f:
+                    names = list(dict.fromkeys(r['model'] for r in csv.DictReader(f) if r['dataset']==name))
+                configs = ['dapr_hermitian' if n=='dapr_unet' else n for n in names]
         for cfg_name in configs:
             cfg = yaml.safe_load((ROOT/'configs/fair'/f'{cfg_name}.yaml').read_text())
             tr = cfg['train']

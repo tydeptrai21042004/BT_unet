@@ -37,7 +37,9 @@ parser.add_argument('--rerun-proposal', action='store_true', help='Use versioned
 parser.add_argument('--reuse-dir', type=Path, help='Directory of prior verified AUTO session ZIPs; skip already completed IDs')
 parser.add_argument('--allow-dataset-skips', action='store_true', help='Opt in to advancing past failed acquisition; default stops at the first missing experiment')
 parser.add_argument('--strict-baselines', action='store_true', help='Stop rather than run specialized paper-aligned reimplementations')
+parser.add_argument('--unified-441', action='store_true', help='Append only the 117 missing baseline runs to AUTO-324')
 args = parser.parse_args()
+if args.unified_441: args.rerun_proposal = True
 if args.rerun_proposal: args.extend_300 = True
 PAPER_METRICS_COMPACT_V2 = True  # Kaggle bootstrap requires the new results-only format
 SCOPE = args.scope
@@ -683,6 +685,9 @@ if args.extend_300:
     if args.rerun_proposal:
         from scripts.kaggle.extension324 import revise_jobs
         QUEUE=revise_jobs(QUEUE)
+    if args.unified_441:
+        from scripts.kaggle.extension441 import extend_jobs
+        QUEUE=extend_jobs(QUEUE)
     AUTO_DATASETS=AUTO_DATASETS.union(NEW_DATASETS)
     QUEUE_SHA256=hashlib.sha256(json.dumps(QUEUE,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 assert len({x['id'] for x in QUEUE}) == len(QUEUE)
@@ -705,7 +710,7 @@ CROSS_CHECKED = set()
 CALIBRATION_CACHE = {}
 JOB_START = START
 EVAL_AND_OUTPUT_RESERVE = 1800
-SESSION = BASE / ('BT_UNET_MULTI_' + SCOPE + ('_H2' if args.rerun_proposal else '') + '_from_' + str(START_INDEX+1 if args.one_based else START_INDEX))
+SESSION = BASE / ('BT_UNET_MULTI_' + SCOPE + ('_H2_441' if args.unified_441 else '_H2' if args.rerun_proposal else '') + '_from_' + str(START_INDEX+1 if args.one_based else START_INDEX))
 SESSION_LOG = SESSION/'session_status.json'
 SESSION_REPO = REPO_ROOT
 SESSION_DATA = SESSION/'data'
@@ -812,7 +817,7 @@ def bundle_session(status):
             raise RuntimeError('Cannot bundle missing/invalid completed archive: '+str(a))
     first=START_INDEX+1
     last=status['next_index']
-    target=BASE/f'BT_UNET_SESSION_{SCOPE}_{"H2_" if args.rerun_proposal else ""}{first:04d}_TO_{last:04d}.zip'
+    target=BASE/f'BT_UNET_SESSION_{SCOPE}_{"H2_441_" if args.unified_441 else "H2_" if args.rerun_proposal else ""}{first:04d}_TO_{last:04d}.zip'
     if target.exists():
         raise FileExistsError('Session bundle already exists; not overwriting: '+str(target))
     # A second copy is needed while making a single ZIP. Keep the per-job ZIPs

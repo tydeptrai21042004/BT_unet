@@ -24,13 +24,13 @@ if str(ROOT) not in sys.path:
 from scripts.kaggle.results_export import COLUMNS, MAIN, EXTRA, _metric, _write_csv
 
 
-def merge_revised_results(input_dir, output_dir):
+def merge_revised_results(input_dir, output_dir, total=324):
     # Use the same identity gate as the training scheduler. Old proposal rows
     # are intentionally omitted; only unchanged baseline rows can migrate.
     from scripts.kaggle.reuse_completed import import_rows
     from scripts.kaggle.results_export import update_reports
     import tempfile
-    plan_path=ROOT/'BT_UNET_PLAN_AUTO_324.csv'
+    plan_path=ROOT/f'BT_UNET_PLAN_AUTO_{total}.csv'
     with plan_path.open(newline='') as f: plan=list(csv.DictReader(f))
     output_dir=Path(output_dir);output_dir.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
@@ -38,14 +38,20 @@ def merge_revised_results(input_dir, output_dir):
         reused=import_rows(input_dir,plan_path,compact)
         update_reports(output_dir,compact,plan)
         evidence={str(n):json.loads((compact/f'{n:04d}'/'reuse_provenance.json').read_text()) for n in sorted(reused)}
-    (output_dir/'MERGE_PROVENANCE_AUTO.json').write_text(json.dumps({'plan':'AUTO-324-H2','completed_count':len(reused),'missing_count':len(plan)-len(reused),'experiment_sources':evidence},indent=2)+'\n')
+    (output_dir/'MERGE_PROVENANCE_AUTO.json').write_text(json.dumps({'plan':f'AUTO-{total}-H2','completed_count':len(reused),'missing_count':len(plan)-len(reused),'experiment_sources':evidence},indent=2)+'\n')
     with (output_dir/'BT_UNET_PAPER_RESULTS_AUTO.csv').open(newline='') as f: return list(csv.DictReader(f))
 
-def merge_paper_results(input_dir, output_dir, *, allow_mixed_commits=False, revised_plan=False):
+def merge_paper_results(input_dir, output_dir, *, allow_mixed_commits=False, revised_plan=False, unified_plan=False):
     input_dir, output_dir=Path(input_dir),Path(output_dir)
     archives=sorted(input_dir.glob('BT_UNET_SESSION_AUTO_*.zip'))
     if not archives:
         raise FileNotFoundError('No BT_UNET_SESSION_AUTO_*.zip archives found')
+    for archive in archives:
+        with zipfile.ZipFile(archive) as z:
+            if json.loads(z.read('session_bundle_manifest.json')).get('total_experiments') in (441,477):
+                unified_plan=True; break
+    if unified_plan:
+        return merge_revised_results(input_dir,output_dir,441)
     if not revised_plan:
         for archive in archives:
             with zipfile.ZipFile(archive) as z:
@@ -156,8 +162,9 @@ def main():
     ap.add_argument('--output-dir',required=True)
     ap.add_argument('--allow-mixed-commits',action='store_true')
     ap.add_argument('--revised-plan',action='store_true',help='Merge unchanged legacy baselines and versioned AUTO-324 runs')
+    ap.add_argument('--unified-plan',action='store_true',help='Export all 441 entries even when only earlier archives exist')
     args=ap.parse_args()
-    merge_paper_results(args.input_dir,args.output_dir,allow_mixed_commits=args.allow_mixed_commits,revised_plan=args.revised_plan)
+    merge_paper_results(args.input_dir,args.output_dir,allow_mixed_commits=args.allow_mixed_commits,revised_plan=args.revised_plan,unified_plan=args.unified_plan)
 
 
 if __name__=='__main__':

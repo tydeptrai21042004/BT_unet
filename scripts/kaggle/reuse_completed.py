@@ -8,9 +8,11 @@ from pathlib import Path
 from scripts.kaggle.results_export import MAIN
 
 def compatible_plan(source, current):
-    if len(source) in (165,300,324) and source == current[:len(source)]:
+    if len(source) in (165,300,324,441) and source == current[:len(source)]:
         return True
-    if len(current)==324 and len(source) in (165,300):
+    if len(current)==441 and len(source)==477 and source[:441]==current:
+        return True  # previously distributed 477 plan: ignore rows outside the retained prefix
+    if len(current) in (324,441) and len(source) in (165,300):
         # Compare against the shipped, immutable pre-revision plan, never accept
         # old results just because an experiment number happens to match.
         legacy_path=Path(__file__).resolve().parents[2]/'BT_UNET_PLAN_AUTO_300.csv'

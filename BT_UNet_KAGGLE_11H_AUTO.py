@@ -10,11 +10,11 @@ from pathlib import Path
 # EDIT ONLY FIRST_EXPERIMENT when starting the next independent Kaggle session.
 REPO_URL = 'https://github.com/tydeptrai21042004/BT_unet.git'
 FIRST_EXPERIMENT = 1  # Start from the beginning; verified unchanged baseline archives are skipped.
-LAST_EXPERIMENT = 324  # Inclusive.
+LAST_EXPERIMENT = 441  # Inclusive.
 REUSE_ARCHIVE_DIR = '/kaggle/input'  # Mount prior BT_UNET_SESSION_AUTO_*.zip archives here.
 PINNED_COMMIT = ''  # Pin the NEW SHA after pushing the updated code; the previous SHA runs old behavior.
 SESSION_HOURS = 12.0
-TOTAL_EXPERIMENTS = 324
+TOTAL_EXPERIMENTS = 441
 
 assert 1 <= FIRST_EXPERIMENT <= TOTAL_EXPERIMENTS + 1
 assert FIRST_EXPERIMENT <= LAST_EXPERIMENT + 1 <= TOTAL_EXPERIMENTS + 1
@@ -35,7 +35,7 @@ if checkout.exists():
     if remote.rstrip('/').lower() != REPO_URL.rstrip('/').lower():
         raise RuntimeError('Checkout remote differs; refusing to remove non-runner files')
     shutil.rmtree(checkout)
-print(f'[AUTO DATASETS] Automatic Kaggle/Hugging Face/HTTPS sources | {TOTAL_EXPERIMENTS} independent experiments',flush=True)
+print(f'[AUTO DATASETS] Automatic Kaggle/Hugging Face/HTTPS sources | {TOTAL_EXPERIMENTS} planned entries',flush=True)
 print(f'[START] #{FIRST_EXPERIMENT}/{TOTAL_EXPERIMENTS} | budget {SESSION_HOURS}h | reject over-budget estimates',flush=True)
 subprocess.run(['git','clone',REPO_URL,str(checkout)],check=True)
 if PINNED_COMMIT:
@@ -45,14 +45,14 @@ commit = subprocess.check_output(['git','-C',str(checkout),'rev-parse','HEAD'],t
 print('[COMMIT]',commit,flush=True)
 runner=checkout/'scripts/kaggle/multi_t4_runner.py'
 if not runner.is_file():
-    raise FileNotFoundError('Kaggle runner missing from GitHub. Push the updated FULL ZIP first.')
+    raise FileNotFoundError('Kaggle runner missing from GitHub. Push the updated code-change ZIP first.')
 source=runner.read_text(encoding='utf-8')
-if '--rerun-proposal' not in source or 'strict_full_run_budget_gate' not in source:
-    raise RuntimeError('GitHub has the old scheduler/exporter. Push the updated FULL ZIP to GitHub before running.')
+if '--unified-441' not in source or 'strict_full_run_budget_gate' not in source:
+    raise RuntimeError('GitHub has the old scheduler/exporter. Push the updated code-change ZIP to GitHub before running.')
 os.environ['BT_T4_MONOTONIC_START']=str(started)
 os.environ['BT_KAGGLE_WORKDIR']=str(work)
 if PINNED_COMMIT: os.environ['BT_UNET_COMMIT']=PINNED_COMMIT
-cmd=[sys.executable,str(runner),'--scope','AUTO','--rerun-proposal','--one-based',
+cmd=[sys.executable,str(runner),'--scope','AUTO','--unified-441','--one-based',
      '--start-index',str(FIRST_EXPERIMENT),'--max-hours',str(SESSION_HOURS),
      '--bundle-session','--end-experiment',str(LAST_EXPERIMENT)]
 if Path(REUSE_ARCHIVE_DIR).is_dir(): cmd += ['--reuse-dir',REUSE_ARCHIVE_DIR]

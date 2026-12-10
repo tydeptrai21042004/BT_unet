@@ -1,0 +1,9 @@
+PASS: Generated 441-row plan exactly matches shipped CSV.
+PASS: Original 324-row CSV is exact byte prefix; full original specifications unchanged.
+PASS: 351 unique main model/dataset/seed combinations; 117 baseline-only additions.
+PASS: All 117 new configurations resolved with matching model, dataset, epochs, seed, input and batch size.
+PASS: Synthetic compact archive reuse/merge, including old 324 and retained prefix of 477.
+PASS: 6 regression tests (test_extension441.py and test_extension324.py).
+PASS: All 513 original numbered manuscript rows preserved exactly (324 + 78 + 111); 117 blank new rows per panel; 276 core measurements retained.
+LIMIT: Expanded dataset smoke suite did not finish within the local time limit; full GPU training and real data acquisition not executed.
+LIMIT: TeX source structurally verified; Springer class/figure assets not provided for complete compilation.
