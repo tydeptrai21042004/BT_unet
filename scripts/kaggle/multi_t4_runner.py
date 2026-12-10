@@ -852,7 +852,8 @@ def bundle_session(status):
                 if filename.exists():
                     z.write(filename,arcname=filename.name,compress_type=zipfile.ZIP_DEFLATED)
             if compact_auto:
-                for filename in sorted(BASE.glob('BT_UNET_*RESULTS_AUTO.*')) + [BASE/'BT_UNET_PAPER_VALUES_AUTO.tex', BASE/'BT_UNET_EFFICIENCY_AUTO.csv']:
+                for filename in sorted(BASE.glob('BT_UNET_*RESULTS_AUTO.*')) + [BASE/'BT_UNET_PAPER_VALUES_AUTO.tex', BASE/'BT_UNET_EFFICIENCY_AUTO.csv',
+                        BASE/'BT_UNET_METRIC_COVERAGE_AUTO.csv', BASE/'BT_UNET_METRIC_RECOVERY_AUTO.csv'] + sorted(BASE.glob('BT_UNET_DATASET_*.csv')):
                     if filename.is_file():
                         z.write(filename, arcname=filename.name, compress_type=zipfile.ZIP_DEFLATED)
                 for archive in archives:

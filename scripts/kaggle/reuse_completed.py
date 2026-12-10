@@ -5,7 +5,8 @@ Original archives remain the source of evidence; no old scores are synthesized.
 from __future__ import annotations
 import csv, io, json, math, zipfile
 from pathlib import Path
-from scripts.kaggle.results_export import MAIN
+from scripts.kaggle.results_export import MAIN, EXTRA
+from scripts.kaggle.metric_policy import finite, recover_summary_metrics
 
 def compatible_plan(source, current):
     if len(source) in (165,300,324,441) and source == current[:len(source)]:
@@ -55,6 +56,12 @@ def read_archives(directory, current_plan, current_specs=None):
                 if current_specs is not None and evidence['experiment']!=current_specs[target_n-1]: raise ValueError(f'Full experiment configuration mismatch for {n}')
                 if expected['id'].startswith('h2__') and evidence['experiment'].get('fourier_hermitian_constraint') is not True:
                     raise ValueError(f'Missing revised operator provenance for {n}')
+                # Reuse the original held-out evaluation, never replace a numeric cell.
+                recovered = []
+                summary_path = prefix+'evaluations/'+expected['dataset']+'/summary.json'
+                if summary_path in z.namelist():
+                    summary = json.loads(z.read(summary_path))
+                    recovered = recover_summary_metrics(row, summary, evidence, expected)
                 # Recover failure rates and existing per-image metrics without running the model.
                 per_image=prefix+'evaluations/'+expected['dataset']+'/per_image.csv'
                 if per_image in z.namelist():
@@ -65,8 +72,25 @@ def read_archives(directory, current_plan, current_specs=None):
                             if positives and row.get('complete_miss_rate','---')=='---': row['complete_miss_rate']=f"{sum(int(float(r['complete_miss'])) for r in per)/positives:.6f}"
                             if row.get('empty_prediction_rate','---')=='---': row['empty_prediction_rate']=f"{sum(int(float(r['empty_prediction'])) for r in per)/len(per):.6f}"
                             if row.get('undefined_distance_rate','---')=='---': row['undefined_distance_rate']=f"{sum(int(float(r['distance_defined']))==0 for r in per)/len(per):.6f}"
-                if n in records and any(str(records[n][0].get(k))!=str(row.get(k)) for k in MAIN): raise ValueError(f'Conflicting completed row {n}; resolve archives explicitly')
-                records[n]=(row, {'source_archive':str(archive),'source_provenance':evidence,'source_commit':manifest.get('git_commit'),'reuse_note':'Identity verified; sample membership across sessions must still be audited.'})
+                provenance = {'source_archive':str(archive),'source_provenance':evidence,
+                              'source_commit':manifest.get('git_commit'),
+                              'recovered_from_summary':recovered,
+                              'reuse_note':'Identity verified; sample membership across sessions must still be audited.'}
+                if target_n in records:
+                    prior, prior_prov = records[target_n]
+                    if any(float(prior[k]) != float(row[k]) for k in MAIN):
+                        raise ValueError(f'Conflicting completed row {target_n}; resolve archives explicitly')
+                    same_checkpoint = (prior_prov['source_provenance'].get('checkpoint_sha256') == evidence.get('checkpoint_sha256'))
+                    for k in EXTRA:
+                        if finite(prior.get(k)) and finite(row.get(k)) and float(prior[k]) != float(row[k]):
+                            raise ValueError(f'Conflicting extended metric {k} in row {target_n}; resolve archives explicitly')
+                        if same_checkpoint and not finite(prior.get(k)) and finite(row.get(k)):
+                            prior[k] = row[k]
+                            prior_prov.setdefault('additional_metric_sources',{})[k] = str(archive)
+                    # Never overwrite an earlier numeric result with a blank.
+                    continue
+                row['experiment_number'] = target_n
+                records[target_n] = (row, provenance)
                 found.add(n)
             if any(e.get('format')=='compact_metrics' for e in manifest.get('archives',[])) and found!=listed: raise ValueError(f'Incomplete compact archive {archive}')
     return records
@@ -77,7 +101,23 @@ def import_rows(directory, plan_csv, compact_root, current_specs=None):
     for n,(row,provenance) in rows.items():
         dest=Path(compact_root)/f'{n:04d}'; dest.mkdir(parents=True,exist_ok=True)
         existing=dest/'paper_row.json'
-        if existing.exists() and json.loads(existing.read_text())!=row: raise ValueError(f'Conflicting local result {n}')
+        if existing.exists() and json.loads(existing.read_text())!=row:
+            # A prior import may have fewer metrics. Require matching checkpoint
+            # evidence before extending it; do not modify original numeric values.
+            local = json.loads(existing.read_text())
+            evidence_path = dest/'reuse_provenance.json'
+            if not evidence_path.is_file():
+                raise ValueError(f'Conflicting local result {n}')
+            previous = json.loads(evidence_path.read_text())
+            if previous.get('source_provenance',{}).get('checkpoint_sha256') != provenance['source_provenance'].get('checkpoint_sha256'):
+                raise ValueError(f'Conflicting local checkpoint {n}')
+            if any(str(local.get(k)) != str(row.get(k)) for k in ('experiment_id','dataset','model','variant','seed','epochs')) or any(float(local[k]) != float(row[k]) for k in MAIN):
+                raise ValueError(f'Conflicting local result {n}')
+            for k in EXTRA:
+                if finite(local.get(k)):
+                    if finite(row.get(k)) and float(row[k]) != float(local[k]):
+                        raise ValueError(f'Conflicting local metric {n}: {k}')
+                    row[k] = local[k]
         existing.write_text(json.dumps(row,indent=2)+'\n')
         (dest/'reuse_provenance.json').write_text(json.dumps(provenance,indent=2)+'\n')
     return set(rows)
