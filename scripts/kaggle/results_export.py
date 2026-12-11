@@ -10,6 +10,7 @@ import csv
 import json
 import math
 import shutil
+import tempfile
 from pathlib import Path
 
 MAIN = ('dice', 'iou', 'precision', 'recall', 'mae', 'loss')
@@ -69,6 +70,19 @@ def _extract_eval_output(command):
 
 
 def export_completed(index, spec, evaluations, results_root, compact_root, metadata):
+    """Publish a complete evidence directory atomically, or leave no result row."""
+    compact_root=Path(compact_root)
+    compact_root.mkdir(parents=True,exist_ok=True)
+    dest=compact_root/f'{index:04d}'
+    if dest.exists(): raise FileExistsError(dest)
+    with tempfile.TemporaryDirectory(prefix='.export_',dir=compact_root) as tmp:
+        row, staged=_export_completed(index,spec,evaluations,results_root,Path(tmp),metadata)
+        if dest.exists(): raise FileExistsError(dest)
+        staged.rename(dest)
+    return row,dest
+
+
+def _export_completed(index, spec, evaluations, results_root, compact_root, metadata):
     """Copy one finished experiment's metrics; never store model weights."""
     experiment_dir = Path(compact_root) / f'{index:04d}'
     if experiment_dir.exists():

@@ -18,6 +18,24 @@ KAGGLE='https://www.kaggle.com/api/v1/datasets/download/athina123/ph2dataset'
 LABEL_URL='https://raw.githubusercontent.com/vikaschouhan/PH2-dataset/master/PH2_dataset.txt'
 EXPECTED_COUNTS={0:80,1:80,2:40}
 
+MASK_DIRS = {'mask','masks','groundtruth','ground_truth','trainy','testy','valy','validy','validationy','labels','label','segmentation','segmentations'}
+IMAGE_DIRS = {'image','images','trainx','testx','valx','validx','validationx'}
+
+
+def _pixel_identity(path, is_mask):
+    with Image.open(path) as im:
+        im.load()
+        if is_mask:
+            im = im.convert('L')
+            values = {i for i,n in enumerate(im.histogram()) if n}
+            if not values.issubset({0,1,255}):
+                raise ValueError(f'Nonbinary PH2 mask: {path}')
+            im = im.point(lambda v: 255 if v else 0)
+        else:
+            im = im.convert('RGB')
+        return im.size, hashlib.sha256(im.tobytes()).hexdigest()
+
+
 def pairs(root):
     images={}; masks={}
     for p in sorted(root.rglob('*')):
@@ -26,10 +44,17 @@ def pairs(root):
         match=re.fullmatch(r'(imd\d{3})(?:_dermoscopic_?image)?',stem)
         mask=re.fullmatch(r'(imd\d{3})_(?:lesion|mask|segmentation)',stem)
         # Canonical layout uses matching stems in images/ and masks/.
-        if match and p.parent.name.lower() in {'mask','masks','groundtruth','ground_truth'}: mask,match=match,None
+        roles = [part.lower() for part in p.relative_to(root).parts[:-1]]
+        # Closest explicit directory role wins; canonical IMDxxx_lesion names
+        # also identify masks regardless of layout.
+        role = next((r for r in reversed(roles) if r in MASK_DIRS or r in IMAGE_DIRS), None)
+        if match and role in MASK_DIRS: mask,match=match,None
         if not (match or mask): continue
         dest=masks if mask else images; sid=(mask or match).group(1)
-        if sid in dest: raise ValueError(f'Duplicate PH2 sample {sid}: {p}')
+        if sid in dest:
+            if _pixel_identity(dest[sid], bool(mask)) != _pixel_identity(p, bool(mask)):
+                raise ValueError(f'Conflicting duplicate PH2 {"mask" if mask else "image"} {sid}: {dest[sid]} vs {p}')
+            continue
         dest[sid]=p
     if len(images)!=200 or set(images)!=set(masks):
         raise ValueError(f'PH2 requires 200 matched lesion pairs; images={len(images)}, masks={len(masks)}, matched={len(set(images)&set(masks))}')
@@ -72,7 +97,7 @@ def validate_pairs(rows):
             if image.size!=(768,560): raise ValueError(f'PH2 original resolution mismatch {sid}: {image.size}')
             # Ground-truth masks are binary. Do not silently threshold arbitrary annotations.
             mask=mask.convert('L'); values={i for i,n in enumerate(mask.histogram()) if n}
-            if not values.issubset({0,1,255}) or not any(values) or values=={255} or values=={1}: raise ValueError(f'Invalid PH2 binary mask: {sid}')
+            if not values.issubset({0,1,255}) or 0 not in values or not (values & {1,255}): raise ValueError(f'Invalid PH2 binary mask: {sid}')
             digest=hashlib.sha256(image.convert('RGB').tobytes()).hexdigest()
             if digest in hashes: raise ValueError(f'Duplicate PH2 image content: {sid}')
             hashes.add(digest)
@@ -81,8 +106,13 @@ def acquire_ph2(cache, download, unpack):
     cache=Path(cache); cache.mkdir(parents=True,exist_ok=True)
     final=cache/'ph2'; receipt=cache/'ph2.json'
     if final.is_dir() and receipt.is_file():
-        rows=pairs(final); validate_pairs(rows); validate_labels(json.loads((final/'diagnoses.json').read_text()),[r[0] for r in rows])
-        return json.loads(receipt.read_text()) | {'path':str(final)}
+        try:
+            rows=pairs(final); validate_pairs(rows); validate_labels(json.loads((final/'diagnoses.json').read_text()),[r[0] for r in rows])
+            return json.loads(receipt.read_text()) | {'path':str(final)}
+        except (ValueError, OSError, TypeError) as exc:
+            print('[PH2 CACHE INVALID]',repr(exc),flush=True)
+            receipt.unlink(missing_ok=True)
+            shutil.rmtree(final)
     sources=[]
     explicit=os.environ.get('BT_ACQUIRE_PH2_SOURCE')
     if explicit: sources.append(('local',explicit))

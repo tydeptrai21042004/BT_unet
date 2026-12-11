@@ -1,0 +1,5 @@
+...............                                                          [100%]
+15 passed in 6.78s
+
+Original plan regenerated and matched byte-for-byte.
+Broader suite timed out; live GPU/network not tested.

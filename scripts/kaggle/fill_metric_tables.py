@@ -91,7 +91,8 @@ def main():
     if a.tex.resolve()==a.output.resolve():
         raise ValueError('Use a new output file to preserve the original manuscript')
     output,filled,conflicts=fill(a.tex.read_text(encoding='utf-8'),read_csv(a.results),read_csv(ROOT/f'BT_UNET_PLAN_AUTO_{402 if a.plan402 else 441}.csv'))
-    a.output.write_text(output,encoding='utf-8')
+    with a.output.open('x',encoding='utf-8') as handle:
+        handle.write(output)
     print('New numeric cells:',filled,'Conflicting runs left unchanged:',conflicts)
     if conflicts: raise SystemExit(2)
 

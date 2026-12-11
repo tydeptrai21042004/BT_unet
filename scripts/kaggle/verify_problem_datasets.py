@@ -95,6 +95,7 @@ def check_one(name, cache, image_size=352, *, full_scan=False, smoke_device=None
         split_cmd = [sys.executable, str(ROOT/'scripts/make_splits.py'), '--dataset', name,
                      '--data-root', str(work), '--image-size', str(image_size), '--seed', '42']
         if name in {'isbi2012','cvc_clinicdb','cvc_colondb','etis'}: split_cmd += ['--strategy','contiguous']
+        if name == 'ph2': split_cmd += ['--ph2-labels', str(Path(receipt['path'])/'diagnoses.json')]
         subprocess.run(split_cmd, cwd=ROOT, check=True)
         splits = {part: set((work/'splits'/name/(part+'.txt')).read_text().splitlines()) for part in ('train','val','test')}
         if any(not v for v in splits.values()) or sum(map(len,splits.values())) != len(set.union(*splits.values())) or set.union(*splits.values()) != {p[0] for p in pairs}:

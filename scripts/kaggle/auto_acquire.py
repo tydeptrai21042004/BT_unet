@@ -133,13 +133,53 @@ def unpack(path, target):
     with zipfile.ZipFile(path) as z:
         for entry in z.infolist():
             if (entry.external_attr >> 16) & 0o170000 == 0o120000 or not (target / entry.filename).resolve().is_relative_to(target.resolve()):
-                raise ValueError('Unsafe ZIP path')
+                raise ValueError(f'Unsafe ZIP path: {entry.filename!r}')
         required = sum(entry.file_size for entry in z.infolist())
         free = shutil.disk_usage(target).free
         if required > free:
             raise OSError(f'Insufficient disk for ZIP: need {required/1024**3:.2f} GiB, free {free/1024**3:.2f} GiB')
         z.extractall(target)
     return target
+
+def unpack_isbi(path, target):
+    """Extract only original labeled TIFF stacks, ignoring unrelated ZIP members.
+
+    Fixed output names avoid path traversal even in archives with unsafe extras.
+    Do not accept symlinks, special files, ambiguous stack copies or oversized files.
+    A conventional safe ZIP of pre-expanded pairs still uses unpack().
+    """
+    names = {f'train{sep}{kind}.{ext}': kind for sep in ('-', '_')
+             for kind in ('volume', 'labels') for ext in ('tif', 'tiff')}
+    with zipfile.ZipFile(path) as z:
+        selected = {}
+        for entry in z.infolist():
+            basename = entry.filename.replace('\\', '/').rsplit('/', 1)[-1].lower()
+            kind = names.get(basename)
+            if not kind or '__macosx' in entry.filename.lower().split('/'):
+                continue
+            mode = (entry.external_attr >> 16) & 0o170000
+            if entry.is_dir() or mode not in (0, 0o100000):
+                raise ValueError(f'ISBI non-regular TIFF member: {entry.filename!r}')
+            if kind in selected:
+                raise ValueError(f'Ambiguous ISBI {kind} stack: {entry.filename!r}')
+            selected[kind] = entry
+        if selected:
+            if set(selected) != {'volume', 'labels'}:
+                raise ValueError('ISBI archive missing labeled TIFF stack')
+            target.mkdir(parents=True, exist_ok=True)
+            if sum(e.file_size for e in selected.values()) > min(shutil.disk_usage(target).free, 512*1024**2):
+                raise ValueError('ISBI TIFF stacks exceed staging size limit')
+            for kind, entry in selected.items():
+                dest = target / f'train-{kind}.tif'
+                with z.open(entry) as src, dest.open('xb') as out:
+                    shutil.copyfileobj(src, out)
+            return target
+    return unpack(path, target)
+
+
+def unpack_dataset(path, target, name):
+    return unpack_isbi(path, target) if name == 'isbi2012' else unpack(path, target)
+
 
 def _pil(value):
     if isinstance(value, Image.Image):
@@ -213,7 +253,7 @@ def resolve_nested(root, name, tmp):
         next_archives = []
         for i, archive in enumerate(archives):
             try:
-                out = unpack(archive, extracted/f'{depth}_{i}')
+                out = unpack_dataset(archive, extracted/f'{depth}_{i}', name)
                 next_archives.extend(sorted(out.rglob('*.zip')))
             except (ValueError, OSError, zipfile.BadZipFile) as exc:
                 errors.append(f'{archive.name}: {exc}')
@@ -315,10 +355,10 @@ def acquire(name, cache):
                         except zipfile.BadZipFile:
                             archive.unlink(missing_ok=True)
                             raise
-                elif kind == 'https_zip': root = unpack(_maybe_download(source,tmp/'source.zip',verify=True),tmp/'extracted')
+                elif kind == 'https_zip': root = unpack_dataset(_maybe_download(source,tmp/'source.zip',verify=True),tmp/'extracted',name)
                 else:
                     root = Path(source)
-                    if root.is_file(): root = unpack(root, tmp/'local_extract')
+                    if root.is_file(): root = unpack_dataset(root, tmp/'local_extract',name)
                 root = resolve_nested(root, name, tmp)
                 dimension_audit = []
                 pairs = validate(root,name,dimension_audit=dimension_audit)

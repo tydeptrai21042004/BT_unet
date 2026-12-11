@@ -38,6 +38,7 @@ parser.add_argument('--reuse-dir', type=Path, help='Directory of prior verified 
 parser.add_argument('--allow-dataset-skips', action='store_true', help='Opt in to advancing past failed acquisition; default stops at the first missing experiment')
 parser.add_argument('--strict-baselines', action='store_true', help='Stop rather than run specialized paper-aligned reimplementations')
 parser.add_argument('--unified-441', action='store_true', help='Append only the 117 missing baseline runs to AUTO-324')
+parser.add_argument('--allow-partial-training', action='store_true', help='Use remaining time for checkpointed AUTO training, without changing epochs')
 parser.add_argument('--unified-402', action='store_true', help='Exclude BUS-UCLM and ISIC2018; retain all other jobs and add PH2')
 args = parser.parse_args()
 if args.unified_402: args.unified_441 = True
@@ -115,7 +116,7 @@ def run_cmd(cmd, *, cwd=None, max_seconds=None, name='command', env=None):
                 raise TimeoutError(f'{name} exceeded its time budget. See {log}. Completed epoch recovery checkpoints, if enabled, remain available.')
             time.sleep(2)
     tail=log.read_text(encoding='utf-8',errors='replace').splitlines()[-14:]
-    for line in tail:print(' ',line[-220:],flush=True)
+    for line in tail:print(' ',line,flush=True)
     if ret:
         print('[FAILED]',name,'exit',ret,'seconds',round(time.monotonic()-t0,1),flush=True)
         raise RuntimeError(f'{name} exit={ret}; see {log}')
@@ -788,7 +789,11 @@ def _preflight(train, config, ckpt, evaluations):
           'eval/analysis & output reserve',round(EVAL_AND_OUTPUT_RESERVE/3600,2),'h',
           'remaining',round(remaining()/3600,2),'h',flush=True)
     if expected + EVAL_AND_OUTPUT_RESERVE + CLEANUP_RESERVE > remaining():
-        raise RuntimeError('PROJECTED_OVER_BUDGET: defer this job to another T4 session; no partial training starts.')
+        if SCOPE == 'AUTO' and args.allow_partial_training and remaining() > CLEANUP_RESERVE + EVAL_AND_OUTPUT_RESERVE + max(120, cost*1.25):
+            RUN_META['time_policy']='checkpointed_partial_training_allowed'
+            print('[BUDGET] Full run may not fit; retain completed epoch checkpoint, do not export partial results.',flush=True)
+        else:
+            raise RuntimeError('PROJECTED_OVER_BUDGET: defer this job to another T4 session; no partial training starts.')
     return expected
 
 def export_plan():
@@ -943,7 +948,7 @@ def run_multi_session():
     export_plan()
     if PLAN_ONLY or args.plan_csv:
         print('PLAN ONLY',SCOPE,'jobs',len(QUEUE),'starting experiment',START_INDEX+1)
-        for j,s in enumerate(QUEUE[START_INDEX:],START_INDEX):
+        for j,s in enumerate(QUEUE[START_INDEX:args.end_experiment],START_INDEX):
             print(f'{j+1:03d}/{len(QUEUE)} {s["id"]} | {s["epochs"]} epochs | {s["model"]} | {s["dataset"]}')
         return
     if START_INDEX == len(QUEUE):
@@ -1046,7 +1051,7 @@ def run_multi_session():
             if SCOPE=='AUTO':
                 recovery_path=BASE/'BT_UNET_RECOVERY'/f"{SPEC['id']}.pt"
                 if not recovery_path.exists():
-                    for candidate in Path('/kaggle/input').rglob(recovery_path.name) if Path('/kaggle/input').exists() else []:
+                    for candidate in (p for root in (Path(os.environ.get('BT_RECOVERY_SEARCH_ROOT','/kaggle/input')),Path('/kaggle/input')) if root.exists() for p in sorted(root.rglob(recovery_path.name)) if p.resolve()!=recovery_path.resolve()):
                         recovery_path.parent.mkdir(parents=True,exist_ok=True)
                         shutil.copy2(candidate,recovery_path); break
                 resumed_training=recovery_path.is_file()
