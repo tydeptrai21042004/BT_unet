@@ -13,6 +13,14 @@ import argparse
 import os, sys, time, json, base64, zlib, hashlib, zipfile, subprocess, shutil, signal, traceback, csv
 from pathlib import Path
 
+# Explicit version dispatch before legacy flags are parsed.
+if '--unified-417' in sys.argv:
+    sys.argv.remove('--unified-417')
+    root=Path(__file__).resolve().parents[2]
+    if str(root) not in sys.path: sys.path.insert(0,str(root))
+    from scripts.kaggle.pending417 import main as main417
+    raise SystemExit(main417())
+
 parser = argparse.ArgumentParser(description='Run BT_unet experiment queue under a Kaggle 12h T4 budget')
 parser.add_argument('--scope', choices=['ALL','CORE','OPTIONAL','AUTO'], default='ALL',
     help='AUTO runs the fixed queue with automatic same-dataset source recovery; independent 1-based queue')

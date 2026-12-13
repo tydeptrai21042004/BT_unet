@@ -29,9 +29,13 @@ from src.models.proposal.bt_unet3d import UNet3D,BTUNet3D
 from scripts.revision.common import sha256_file,write_json,write_csv
 
 
-def build_3d(name,channels=(16,32,64,128)):
-    if name=='unet3d':return UNet3D(channels=channels)
-    if name=='bt_unet3d':return BTUNet3D(channels=channels)
+def build_3d(name,channels=(16,32,64,128),in_channels=1,hermitian=False):
+    if name=='unet3d':return UNet3D(channels=channels,in_channels=in_channels)
+    if name=='bt_unet3d':
+        if hermitian:
+            from src.models.proposal.bt_unet3d import HermitianBTUNet3D
+            return HermitianBTUNet3D(in_channels=in_channels,channels=channels)
+        return BTUNet3D(channels=channels,in_channels=in_channels)
     raise ValueError('Model must be unet3d or bt_unet3d')
 
 
@@ -45,7 +49,7 @@ def sliding_starts(n:int,size:int,overlap:float):
 
 
 @torch.inference_mode()
-def predict_volume(model,image,patch=(64,64,64),overlap=.25):
+def predict_volume(model,image,patch=(64,64,64),overlap=.25,window_device=None):
     """Volume-wise probability average of overlapping 3D logits patches."""
     if image.ndim!=5 or image.shape[0]!=1:
         raise ValueError('Expect one whole volume [1,C,D,H,W]')
@@ -60,7 +64,7 @@ def predict_volume(model,image,patch=(64,64,64),overlap=.25):
         for yy in sliding_starts(h,patch[1],overlap):
             for xx in sliding_starts(w,patch[2],overlap):
                 window=x[...,zz:zz+patch[0],yy:yy+patch[1],xx:xx+patch[2]]
-                probs=model(window).float().sigmoid()
+                probs=model(window.to(window_device) if window_device is not None else window).float().sigmoid().to(acc.device)
                 acc[...,zz:zz+patch[0],yy:yy+patch[1],xx:xx+patch[2]]+=probs
                 count[...,zz:zz+patch[0],yy:yy+patch[1],xx:xx+patch[2]]+=1
     if not torch.all(count>0):raise RuntimeError('Sliding window failed to cover volume')
@@ -224,5 +228,65 @@ def parser():
     p.add_argument('--eval-only',action='store_true')
     return p
 
+
+# Explicit opt-in for the new multimodal/recovery protocol.
+from src.datasets.medical_volume_dataset import MSDVolumeDataset
+from scripts.kaggle.acquire_msd import TASKS
+from scripts.kaggle.results_export import write_evidence_json as atomic_json
+import os
+
+def save_ckpt(path,obj):
+    tmp=path.with_suffix('.tmp');torch.save(obj,tmp);os.replace(tmp,path)
+
+def evaluate_msd(model,rows,patch,device,out=None):
+    model.eval();records=[]
+    for x,y,r in MSDVolumeDataset(rows):
+        prob=predict_volume(model,x[None],patch,.25,window_device=device)[0,0].numpy();m=segmentation_metrics(prob,y[0].numpy(),r['spacing_dhw']);m['hd95_mm']=float(m['hd95_mm']) if np.isfinite(m['hd95_mm']) and r['units']=='mm' else None
+        records.append({'sample_id':r['id'],**m})
+        if out:
+            out.mkdir(exist_ok=True);np.savez_compressed(out/(r['id']+'.npz'),prediction=prob>=.5,spacing=r['spacing_dhw'])
+    keys=list(records[0])[1:]; means={k:float(np.mean([r[k] for r in records if r[k] is not None])) if any(r[k] is not None for r in records) else None for k in keys};means['hd95_valid_count']=sum(r['hd95_mm'] is not None for r in records)
+    return records,means
+
+def run_auto417(row,split,output,device='cuda'):
+    output=Path(output);output.mkdir(parents=True,exist_ok=True);seed=int(row['seed']);epochs=int(row['epochs']);patch=(64,64,64);c=TASKS[row['dataset']][-1]
+    # Absolute source paths are not part of the identity.
+    identity={'row':row,'splits':{k:[{x:v for x,v in r.items() if x not in ('image','mask')} for r in rows] for k,rows in split.items()},'patch':list(patch),'protocol':'native3d_hermitian_v1'}
+    ip=output/'identity.json'
+    if ip.exists() and json.loads(ip.read_text())!=identity:raise ValueError('3D resume identity changed')
+    atomic_json(ip,identity);torch.manual_seed(seed);random.seed(seed);np.random.seed(seed)
+    model=build_3d(row['model'],in_channels=c,hermitian=True).to(device);opt=torch.optim.AdamW(model.parameters(),lr=.0003,weight_decay=.0001);sched=torch.optim.lr_scheduler.CosineAnnealingLR(opt,epochs,eta_min=1e-6);rec=output/'recovery.pt';best_path=output/'best.pt';history=[];best=-1
+    if rec.exists():
+        state=torch.load(rec,map_location='cpu',weights_only=False)
+        if state.get('identity')!=identity:raise ValueError('3D recovery identity mismatch')
+        model.load_state_dict(state['model']);opt.load_state_dict(state['optimizer']);sched.load_state_dict(state['scheduler']);history=state['history'];best=state['best'];torch.set_rng_state(state['rng']);
+        if device.startswith('cuda'):torch.cuda.set_rng_state_all(state['cuda_rng'])
+    # A fixed real sample verifies the full geometry and backward path before the run.
+    if not history:
+        x,y,_=MSDVolumeDataset(split['train'],patch,seed)[0];model.train();loss=bce_dice(model(x[None].to(device)),y[None].to(device));
+        if not torch.isfinite(loss):raise FloatingPointError('3D preflight loss')
+        loss.backward();nn.utils.clip_grad_norm_(model.parameters(),1,error_if_nonfinite=True);opt.zero_grad(set_to_none=True)
+        # Reset RNG so preflight does not alter the actual training sequence.
+        torch.manual_seed(seed);random.seed(seed);np.random.seed(seed)
+    for e in range(len(history)+1,epochs+1):
+        model.train();losses=[];data=MSDVolumeDataset(split['train'],patch,seed+e);order=np.random.default_rng(seed+e).permutation(len(data))
+        for idx in order:
+            x,y,_=data[int(idx)];opt.zero_grad(set_to_none=True);loss=bce_dice(model(x[None].to(device)),y[None].to(device));
+            if not torch.isfinite(loss):raise FloatingPointError('Nonfinite 3D loss')
+            loss.backward();nn.utils.clip_grad_norm_(model.parameters(),1,error_if_nonfinite=True);opt.step();losses.append(float(loss.detach()))
+        sched.step();_,val=evaluate_msd(model,split['val'],patch,device);dice=val['dice'];history.append({'epoch':e,'loss':float(np.mean(losses)),'val_dice':dice});
+        if dice>best:best=dice;save_ckpt(best_path,{'model':model.state_dict(),'epoch':e,'identity':identity})
+        save_ckpt(rec,{'identity':identity,'model':model.state_dict(),'optimizer':opt.state_dict(),'scheduler':sched.state_dict(),'history':history,'best':best,'rng':torch.get_rng_state(),'cuda_rng':torch.cuda.get_rng_state_all() if device.startswith('cuda') else []});atomic_json(output/'history.json',history);print(f'[3D] {e}/{epochs} val Dice={dice:.6f}',flush=True)
+    model.load_state_dict(torch.load(best_path,map_location=device,weights_only=False)['model']);records,means=evaluate_msd(model,split['test'],patch,device,output/'predictions');atomic_json(output/'test_summary.json',means)
+    with (output/'per_volume.csv').open('w',newline='') as f:w=csv.DictWriter(f,fieldnames=list(records[0]));w.writeheader();w.writerows(records)
+    return means
+
 if __name__=='__main__':
-    a=parser().parse_args();print(json.dumps(run(a),indent=2))
+    if '--auto417' in sys.argv:
+        p=argparse.ArgumentParser();p.add_argument('--auto417',action='store_true');p.add_argument('--row',required=True);p.add_argument('--split',required=True);p.add_argument('--output',required=True);a=p.parse_args()
+        from scripts.kaggle.extension417 import plan
+        row=json.loads(a.row);n=int(row['experiment_number'])
+        if n not in range(406,418) or row!=plan()[n-1]:raise ValueError('Not an authorized AUTO417 3D run')
+        run_auto417(row,json.loads(Path(a.split).read_text()),a.output)
+    else:
+        a=parser().parse_args();print(json.dumps(run(a),indent=2))

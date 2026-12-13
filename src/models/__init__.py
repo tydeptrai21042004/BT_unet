@@ -1,4 +1,6 @@
 from .builder import build_model
+from .official.afdseg import AFDSeg
+from .official.transunet import TransUNet
 
 # The eleven manuscript baselines.
 from .baselines.acsnet import ACSNet, ACSNetLite
@@ -37,7 +39,7 @@ from .proposal.dapr_unet import (
 )
 
 __all__ = [
-    "build_model", "ExternalSpectralBaseline", "VerifiedExternalSpectral",
+    "build_model", "AFDSeg", "TransUNet", "ExternalSpectralBaseline", "VerifiedExternalSpectral",
     "UNet", "AttentionUNet", "AttentionUNetDecoderBlock", "UNetPlusPlus",
     "ResUNetPlusPlus", "ResUNetPPAttentionGate", "ResUNetPPDecoderBlock",
     "PraNet", "PraNetLite", "ACSNet", "ACSNetLite",

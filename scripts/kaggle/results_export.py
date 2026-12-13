@@ -210,3 +210,16 @@ def print_paper_result(record, total=165):
     print(f'[PAPER RESULT #{record["experiment_number"]:03d}/{total}] '
           f'{record["dataset"]} {record["model"]} seed={record["seed"]} {values}', flush=True)
     print('[LATEX SIX CELLS] ' + ' & '.join('\\(' + record[k] + '\\)' for k in MAIN), flush=True)
+
+
+def write_evidence_json(path, obj):
+    """Atomic JSON for AUTO417 receipts; no change to legacy exports."""
+    path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
+    tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps(obj,indent=2,allow_nan=False));tmp.replace(path)
+
+def validate_auto417_summary(index, spec, summary):
+    if summary.get('model') != spec['model'] or summary.get('input_resolution') != int(spec['image_size']):
+        raise ValueError('AUTO417 model or input size mismatch')
+    if summary.get('threshold') != .5 or summary.get('boundary_tolerance_pixels') != 2:
+        raise ValueError('AUTO417 evaluation protocol mismatch')
+    return _record(index,spec,summary)

@@ -275,6 +275,9 @@ def main() -> None:
     )
 
     model_name = cfg["model"].get("name", args.model)
+    if model_name in ("afdseg", "transunet"):
+        from src.models.official.source417 import resolve_source_config
+        cfg["model"] = resolve_source_config(model_name, cfg["model"])
     exp_name = cfg["experiment"].get("name") or model_name
     output_root = Path(cfg["experiment"].get("output_root", PROJECT_ROOT))
     exp_paths = ExperimentPaths.create(output_root, experiment_name=exp_name)

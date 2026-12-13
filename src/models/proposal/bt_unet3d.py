@@ -115,3 +115,24 @@ class BTUNet3D(UNet3D):
 
 
 __all__=['SpectralBottleneck3D','UNet3D','BTUNet3D']
+
+
+class Hermitian3D(SpectralBottleneck3D):
+    def response(self,shape):
+        d,h,w=shape;grid=(d,h,w//2+1)
+        a=self.amplitude_scale*torch.tanh(F.interpolate(self.amplitude_logits,size=grid,mode='trilinear',align_corners=False));p=self.phase_max*torch.tanh(F.interpolate(self.phase_logits,size=grid,mode='trilinear',align_corners=False))
+        negd=(-torch.arange(d,device=a.device))%d;negh=(-torch.arange(h,device=a.device))%h
+        mirror=lambda z:z.index_select(-3,negd).index_select(-2,negh)
+        boundary=torch.zeros(grid[-1],dtype=torch.bool,device=a.device);boundary[0]=True
+        if w%2==0:boundary[-1]=True
+        return torch.exp(torch.where(boundary,(a+mirror(a))/2,a)),torch.where(boundary,(p-mirror(p))/2,p)
+    def forward(self,x):
+        z=self.pre(x);sizes=z.shape[-3:];spec=torch.fft.rfftn(z.float(),dim=(-3,-2,-1),norm='ortho');a,p=self.response(sizes);m=spec*torch.polar(a,p)
+        m=torch.complex(self.channel_mixer(m.real),self.channel_mixer(m.imag));return self.post(self.dropout(torch.fft.irfftn(m,s=sizes,dim=(-3,-2,-1),norm='ortho').to(x.dtype)))
+
+
+class HermitianBTUNet3D(UNet3D):
+    """Opt-in AUTO417 variant; legacy 3D checkpoints unchanged."""
+    def __init__(self,in_channels=1,channels=(16,32,64,128)):
+        super().__init__(in_channels=in_channels,channels=channels)
+        self.bottleneck=Hermitian3D(channels[-1]);self.spectral=True

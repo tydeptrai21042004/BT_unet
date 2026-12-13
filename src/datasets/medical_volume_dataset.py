@@ -143,3 +143,23 @@ class MedicalVolumeDataset(Dataset):
 
 
 __all__=['MedicalVolumeDataset','audit_patient_splits','read_manifest','load_array']
+
+
+class MSDVolumeDataset(Dataset):
+    def __init__(self,rows,patch=None,seed=42): self.rows=rows;self.patch=patch;self.rng=np.random.default_rng(seed)
+    def __len__(self):return len(self.rows)
+    def __getitem__(self,i):
+        import nibabel as nib
+        r=self.rows[i]; image=np.array(nib.load(r['image']).dataobj,dtype=np.float32,copy=True);mask=np.asarray(nib.load(r['mask']).dataobj).transpose(2,1,0)>0
+        image=image.transpose(2,1,0)[None] if image.ndim==3 else image.transpose(3,2,1,0)
+        for channel in image:
+            lo,hi=np.percentile(channel,(.5,99.5));np.clip(channel,lo,hi,out=channel);channel-=channel.mean();channel/=max(float(channel.std()),1e-6)
+        if self.patch:
+            patch=self.patch;pads=[(0,max(0,p-s)) for p,s in zip(patch,mask.shape)];image=np.pad(image,[(0,0),*pads]);mask=np.pad(mask,pads)
+            if self.rng.random()<.5 and mask.any():
+                idx=np.flatnonzero(mask);center=np.unravel_index(self.rng.choice(idx),mask.shape)
+                starts=[max(0,min(s-p,int(v)-p//2)) for s,p,v in zip(mask.shape,patch,center)]
+            else:starts=[int(self.rng.integers(s-p+1)) for s,p in zip(mask.shape,patch)]
+            cuts=tuple(slice(s,s+p) for s,p in zip(starts,patch));image=image[(slice(None),*cuts)];mask=mask[cuts]
+        return torch.from_numpy(np.ascontiguousarray(image)),torch.from_numpy(np.ascontiguousarray(mask[None],dtype=np.float32)),r
+
