@@ -1,7 +1,7 @@
 """AUTO417 manifest-aware scheduler using the native registry, trainer and evaluator."""
 import argparse, concurrent.futures, csv, hashlib, json, math, os, shutil, signal, subprocess, sys, time, traceback, zipfile
 from pathlib import Path
-from scripts.kaggle.extension417 import ROOT, METRICS, plan, select, sha, read
+from scripts.kaggle.extension417 import ROOT, METRICS, plan, select, sha, read, DEFAULT_RANGES
 
 from scripts.kaggle.results_export import write_evidence_json as write_json, validate_auto417_summary, _write_csv, COLUMNS
 
@@ -167,11 +167,11 @@ def export(base):
     manifest=plan()
     new2d=[r for r in completed if not r['dataset'].startswith('msd')]
     _write_csv(base/'master_2d_results.csv',[dict(r,status='complete',variant=manifest[int(r['experiment_number'])-1]['variant']) for r in historical]+[dict(r,status='complete',variant='') for r in new2d],COLUMNS)
-    write_json(base/'status.json',{'historical_entries_preserved':363,'new_completed':len(completed),'pending_new_ids':pending})
+    write_json(base/'status.json',{'historical_entries_preserved':363,'total_planned_entries':411,'new_planned_entries':48,'new_completed':len(completed),'pending_new_ids':pending})
     return pending
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--ranges',default='364-417');p.add_argument('--workdir',required=True);p.add_argument('--hours',type=float,default=11.5);p.add_argument('--workers',type=int,choices=[1,2],default=2);p.add_argument('--plan-only',action='store_true');p.add_argument('--analyses',action='store_true');p.add_argument('--preflight-only',action='store_true');p.add_argument('--afdseg-commit',default='');p.add_argument('--transunet-commit',default='');a=p.parse_args();rows=select(a.ranges)
+    p=argparse.ArgumentParser();p.add_argument('--ranges',default=DEFAULT_RANGES);p.add_argument('--workdir',required=True);p.add_argument('--hours',type=float,default=11.5);p.add_argument('--workers',type=int,choices=[1,2],default=2);p.add_argument('--plan-only',action='store_true');p.add_argument('--analyses',action='store_true');p.add_argument('--preflight-only',action='store_true');p.add_argument('--afdseg-commit',default='');p.add_argument('--transunet-commit',default='');a=p.parse_args();rows=select(a.ranges)
     if not .25<=a.hours<=12:raise ValueError('hours must be 0.25–12')
     print('Selected',[(r['experiment_number'],r['dataset'],r['model']) for r in rows]);print('Historical 363 locked; new IDs only')
     if a.plan_only:return 0

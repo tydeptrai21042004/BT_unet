@@ -14,8 +14,9 @@ import os, sys, time, json, base64, zlib, hashlib, zipfile, subprocess, shutil, 
 from pathlib import Path
 
 # Explicit version dispatch before legacy flags are parsed.
-if '--unified-417' in sys.argv:
-    sys.argv.remove('--unified-417')
+if '--unified-411' in sys.argv or '--unified-417' in sys.argv:
+    for flag in ('--unified-411','--unified-417'):
+        if flag in sys.argv: sys.argv.remove(flag)
     root=Path(__file__).resolve().parents[2]
     if str(root) not in sys.path: sys.path.insert(0,str(root))
     from scripts.kaggle.pending417 import main as main417

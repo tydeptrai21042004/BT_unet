@@ -1,44 +1,46 @@
 {
-  "original_file_count": 316,
-  "unchanged_original_files": 309,
-  "modified_files": [
-    "scripts/kaggle/multi_t4_runner.py",
-    "scripts/kaggle/results_export.py",
-    "scripts/revision/run_volumetric.py",
-    "scripts/train_one.py",
-    "src/datasets/medical_volume_dataset.py",
-    "src/models/__init__.py",
-    "src/models/proposal/bt_unet3d.py"
+  "revision": "AUTO411_MRI_ONLY",
+  "active_entries": 411,
+  "historical_entries_preserved": 363,
+  "new_entries": 48,
+  "retired_ct_ids": [
+    406,
+    407,
+    408,
+    409,
+    410,
+    411
   ],
-  "new_files": [
+  "retained_mri_ids": [
+    412,
+    413,
+    414,
+    415,
+    416,
+    417
+  ],
+  "retained_mri_dataset": "msd_prostate",
+  "original_file_count": 334,
+  "unchanged_files": 324,
+  "modified_files": [
     "AUTO417_INTEGRATED_README.md",
+    "AUTO417_INTEGRATION_REPORT.json",
     "BT_UNET_PLAN_AUTO_417.csv",
     "KAGGLE_AUTO417_CELL.py",
-    "configs/auto417/historical363.csv",
-    "configs/auto417/historical_lock.json",
-    "configs/fair/afdseg.yaml",
-    "configs/fair/transunet.yaml",
-    "requirements/auto417.txt",
     "scripts/kaggle/acquire_msd.py",
     "scripts/kaggle/extension417.py",
+    "scripts/kaggle/multi_t4_runner.py",
     "scripts/kaggle/pending417.py",
-    "scripts/revision/install_auto417_source.py",
-    "scripts/revision/validate_auto417_baseline.py",
-    "src/models/official/afdseg.py",
-    "src/models/official/source417.py",
-    "src/models/official/transunet.py",
-    "tests/test_extension417.py",
-    "AUTO417_INTEGRATION_REPORT.json"
+    "scripts/revision/run_volumetric.py",
+    "tests/test_extension417.py"
   ],
   "deleted_files": [],
-  "historical_rows": 363,
+  "historical_csv_unchanged": true,
   "historical_metric_cells": 4284,
-  "historical_manuscript_sha256_matches": true,
-  "new_training_entries": 54,
-  "local_test_summary": "................                                                         [100%]\n16 passed in 16.80s",
-  "dry_run_54_ids": "passed",
-  "historical_range_rejection": "passed",
-  "real_upstream_execution": "not tested: GitHub clone unavailable",
-  "real_gpu_training": "not tested",
-  "real_msd_acquisition": "not tested"
+  "all_retained_manifest_rows_unchanged": true,
+  "all_681_retained_manuscript_table_rows_unchanged": true,
+  "local_tests": "17 passed (CPU/fixture); 48-job and MRI-only dry runs passed; CT IDs rejected",
+  "actual_download_gpu_training": "not tested",
+  "latex_full_compile": "not performed: journal class and figure unavailable",
+  "compatibility": "Existing AUTO417 filenames and experiment IDs retained; new workspace and manifest identity. Older AUTO417 result archives are not automatically importable."
 }

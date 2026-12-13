@@ -3,7 +3,7 @@ import argparse,os,json,random,shutil,tarfile,hashlib
 from pathlib import Path
 import numpy as np
 from scripts.kaggle.extension417 import sha
-TASKS={'msd_liver':('Task03_Liver',131,91,20,1),'msd_prostate':('Task05_Prostate',32,22,5,2)}
+TASKS={'msd_prostate':('Task05_Prostate',32,22,5,2)}
 
 def acquire(dataset,base,source=None):
     import requests,nibabel as nib
@@ -26,7 +26,7 @@ def acquire(dataset,base,source=None):
         md5=hashlib.md5()
         with archive.open('rb') as f:
             for chunk in iter(lambda:f.read(1024*1024),b''):md5.update(chunk)
-        expected={'Task03_Liver':'a90ec6c4aa7f6a3d087205e23d4e6397','Task05_Prostate':'35138f08b1efaef89d7424d2bcc928db'}[task]
+        expected={'Task05_Prostate':'35138f08b1efaef89d7424d2bcc928db'}[task]
         if md5.hexdigest()!=expected:raise ValueError('MSD archive MD5 mismatch; remove damaged archive and retry')
         with tarfile.open(archive) as t:
             members=[m for m in t.getmembers() if m.name.lstrip('./').startswith(task+'/') and ('/imagesTr/' in m.name or '/labelsTr/' in m.name or m.name.endswith('/dataset.json')) and not Path(m.name).name.startswith('._')]
@@ -43,7 +43,7 @@ def acquire(dataset,base,source=None):
         if tuple(shape[:3])!=tuple(y.shape) or len(y.shape)!=3 or (len(shape)!=3 if c==1 else len(shape)!=4 or shape[-1]!=c) or not np.allclose(x.affine,y.affine,atol=1e-4):raise ValueError(f'MSD geometry/modalities mismatch {ip}')
         spacing=x.header.get_zooms()[:3]; units=x.header.get_xyzt_units()[0]
         if units not in ('mm','unknown') or not np.isfinite(spacing).all() or min(spacing)<=0:raise ValueError(f'Invalid spacing {ip}')
-        # Validate actual voxel data, not only headers. Both datasets have labels 0,1,2.
+        # Validate actual voxel data, not only headers. Prostate has labels 0,1,2.
         mask=np.asarray(y.dataobj)
         if not np.isfinite(mask).all() or not set(np.unique(mask)).issubset({0,1,2}) or not (mask>0).any():raise ValueError(f'Invalid label {mp}')
         if not np.isfinite(np.asarray(x.dataobj)).all():raise ValueError(f'Nonfinite image {ip}')

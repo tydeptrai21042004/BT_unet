@@ -8,11 +8,14 @@ from scripts.revision.run_volumetric import build_3d,predict_volume
 from scripts.kaggle.pending417 import export,config
 
 def test_manifest():
- rows=plan();assert len(rows)==417
- assert Counter(r['model'] for r in rows[363:])=={'afdseg':21,'transunet':21,'unet3d':6,'bt_unet3d':6}
- assert sum(int(r['epochs']) for r in rows[363:])==3180
+ rows=plan();assert len(rows)==411
+ assert Counter(r['model'] for r in rows[363:])=={'afdseg':21,'transunet':21,'unet3d':3,'bt_unet3d':3}
+ assert sum(int(r['epochs']) for r in rows[363:])==2880
  assert len(select('382-384,403-405'))==6
- for x in ('1-363','363-364','418','400-399'):
+ assert len(select('364-405,412-417'))==48
+ assert [int(r['experiment_number']) for r in select('412-417')]==list(range(412,418))
+ assert all(r['dataset']=='msd_prostate' for r in select('412-417'))
+ for x in ('1-363','363-364','418','400-399','406','406-411','405-412','364-417'):
   with pytest.raises(ValueError):select(x)
 
 def test_frozen():
@@ -44,10 +47,15 @@ def test_config(tmp_path):
   c=config(r,tmp_path,tmp_path/'out',tmp_path/'official','a'*40,2);assert c['train']['epochs']==100;assert c['train']['gradient_accumulation_steps']==3;assert c['data']['batch_size']==2;assert c['train']['use_aux_outputs_loss']==(r['model']=='afdseg')
 
 def test_empty_export(tmp_path):
- assert len(export(tmp_path))==54;assert json.loads((tmp_path/'status.json').read_text())['new_completed']==0
+ assert len(export(tmp_path))==48;assert json.loads((tmp_path/'status.json').read_text())['new_completed']==0
 
 
 def test_registry():
  assert 'afdseg' in MODEL_REGISTRY and 'transunet' in MODEL_REGISTRY
  assert MODEL_REGISTRY['afdseg'].__module__=='src.models.official.afdseg'
  assert MODEL_REGISTRY['transunet'].__module__=='src.models.official.transunet'
+
+
+def test_mri_only_acquisition():
+ from scripts.kaggle.acquire_msd import TASKS
+ assert TASKS=={'msd_prostate':('Task05_Prostate',32,22,5,2)}

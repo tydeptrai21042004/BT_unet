@@ -286,7 +286,8 @@ if __name__=='__main__':
         p=argparse.ArgumentParser();p.add_argument('--auto417',action='store_true');p.add_argument('--row',required=True);p.add_argument('--split',required=True);p.add_argument('--output',required=True);a=p.parse_args()
         from scripts.kaggle.extension417 import plan
         row=json.loads(a.row);n=int(row['experiment_number'])
-        if n not in range(406,418) or row!=plan()[n-1]:raise ValueError('Not an authorized AUTO417 3D run')
+        authorized={int(r['experiment_number']):r for r in plan() if r['dataset']=='msd_prostate'}
+        if authorized.get(n)!=row:raise ValueError('Not an authorized MRI-only 3D run')
         run_auto417(row,json.loads(Path(a.split).read_text()),a.output)
     else:
         a=parser().parse_args();print(json.dumps(run(a),indent=2))

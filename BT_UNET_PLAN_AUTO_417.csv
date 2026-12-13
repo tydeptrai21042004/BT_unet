@@ -404,12 +404,6 @@ experiment_number,id,type,group,dataset,model,variant,seed,epochs,image_size,bat
 403,auto417__etis__transunet__s42,standard,auto417_new,etis,transunet,,42,50,352,6,False
 404,auto417__etis__transunet__s1337,standard,auto417_new,etis,transunet,,1337,50,352,6,False
 405,auto417__etis__transunet__s2024,standard,auto417_new,etis,transunet,,2024,50,352,6,False
-406,auto417__msd_liver__unet3d__s42,volumetric,auto417_new,msd_liver,unet3d,,42,50,64,1,False
-407,auto417__msd_liver__unet3d__s1337,volumetric,auto417_new,msd_liver,unet3d,,1337,50,64,1,False
-408,auto417__msd_liver__unet3d__s2024,volumetric,auto417_new,msd_liver,unet3d,,2024,50,64,1,False
-409,auto417__msd_liver__bt_unet3d__s42,volumetric,auto417_new,msd_liver,bt_unet3d,,42,50,64,1,False
-410,auto417__msd_liver__bt_unet3d__s1337,volumetric,auto417_new,msd_liver,bt_unet3d,,1337,50,64,1,False
-411,auto417__msd_liver__bt_unet3d__s2024,volumetric,auto417_new,msd_liver,bt_unet3d,,2024,50,64,1,False
 412,auto417__msd_prostate__unet3d__s42,volumetric,auto417_new,msd_prostate,unet3d,,42,50,64,1,False
 413,auto417__msd_prostate__unet3d__s1337,volumetric,auto417_new,msd_prostate,unet3d,,1337,50,64,1,False
 414,auto417__msd_prostate__unet3d__s2024,volumetric,auto417_new,msd_prostate,unet3d,,2024,50,64,1,False

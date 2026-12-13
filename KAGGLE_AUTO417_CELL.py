@@ -1,10 +1,10 @@
-# AUTO417 -- copy this entire file into one Kaggle cell after uploading the patch.
+# AUTO411 (MRI-only; retained AUTO417 filenames) -- copy this entire file into one Kaggle cell after uploading the patch.
 # Historical IDs 1-363 are NEVER submitted for training.
 import os,sys,time,subprocess,json,shutil,zipfile,hashlib
 from pathlib import Path
 from IPython.display import display,FileLink
 
-RANGES = '382,403'  # One full run of each new baseline on ETIS
+RANGES = '412-417'  # MSD Prostate only; other new runs: 364-405
 SESSION_HOURS = 11.5
 MAX_GPU_WORKERS = 2
 PLAN_ONLY = False
@@ -13,13 +13,12 @@ RUN_REVIEWER_ANALYSES = False  # new baselines; checkpoint evidence for old runs
 REPO_COMMIT = ''  # pin your patched BT_unet commit here on subsequent sessions
 AFDSEG_COMMIT = ''  # first use locks the fetched full SHA; copy it here or restore upstream/*.json next time
 TRANSUNET_COMMIT = ''
-IMPORT_RESULTS_DIR = ''  # optionally attach a previous AUTO417 export directory (NOT legacy AUTO402)
-MSD_LIVER_SOURCE = ''   # optionally attach extracted Task03_Liver folder with dataset.json
+IMPORT_RESULTS_DIR = ''  # optionally attach a previous MRI-only AUTO411 export directory (NOT legacy AUTO402)
 MSD_PROSTATE_SOURCE = ''
 HISTORICAL_FINGERPRINTS = ''  # optional JSON matching earlier content & split hash records
 
 START=time.monotonic();WORK=Path('/kaggle/working');assert WORK.is_dir(),'Run on Kaggle'
-REPO=WORK/'BT_unet_auto417_checkout';BASE=WORK/'BT_UNET_AUTO417';BASE.mkdir(exist_ok=True)
+REPO=WORK/'BT_unet_auto411_checkout';BASE=WORK/'BT_UNET_AUTO411';BASE.mkdir(exist_ok=True)
 URL='https://github.com/tydeptrai21042004/BT_unet.git'
 def file_hash(path):
     h=hashlib.sha256()
@@ -34,9 +33,9 @@ else:
     subprocess.run(['git','-C',str(REPO),'fetch','origin'],check=True)
 subprocess.run(['git','-C',str(REPO),'remote','set-head','origin','--auto'],check=True)
 subprocess.run(['git','-C',str(REPO),'checkout','--detach',REPO_COMMIT or 'origin/HEAD'],check=True)
-assert (REPO/'scripts/kaggle/pending417.py').is_file(),'Upload the AUTO417 patch to GitHub first.'
+assert (REPO/'scripts/kaggle/pending417.py').is_file(),'Upload the MRI-only patch to GitHub first.'
 COMMIT=git('rev-parse','HEAD');print('[REPO COMMIT]',COMMIT)
-identity={'repo_commit':COMMIT,'manifest_sha256':hashlib.sha256((REPO/'BT_UNET_PLAN_AUTO_417.csv').read_bytes()).hexdigest()}
+identity={'protocol':'AUTO411_MRI_ONLY','repo_commit':COMMIT,'manifest_sha256':hashlib.sha256((REPO/'BT_UNET_PLAN_AUTO_417.csv').read_bytes()).hexdigest()}
 if not PLAN_ONLY:
     if IMPORT_RESULTS_DIR:
         incoming=Path(IMPORT_RESULTS_DIR)
@@ -54,11 +53,11 @@ if not PLAN_ONLY:
     subprocess.run([sys.executable,'-m','pip','install','-q','-r','requirements.txt','-r','requirements/revision.txt','-r','requirements/auto417.txt'],cwd=REPO,check=True,timeout=1800)
 ENV=os.environ.copy()
 for key in ('BT_KAGGLE_TEST_CPU','BT_KAGGLE_TEST_EPOCHS','BT_AUTO_EXCLUDE_DATASETS','BT_KAGGLE_SKIP_PIP'):ENV.pop(key,None)
-for k,v in [('BT_DATA_MSD_LIVER_SOURCE',MSD_LIVER_SOURCE),('BT_DATA_MSD_PROSTATE_SOURCE',MSD_PROSTATE_SOURCE),('BT417_HISTORICAL_FINGERPRINTS',HISTORICAL_FINGERPRINTS)]:
+for k,v in [('BT_DATA_MSD_PROSTATE_SOURCE',MSD_PROSTATE_SOURCE),('BT417_HISTORICAL_FINGERPRINTS',HISTORICAL_FINGERPRINTS)]:
     if v:ENV[k]=v
 hours=SESSION_HOURS-(time.monotonic()-START)/3600
 assert hours>=.25,'Insufficient time after initialization'
-cmd=[sys.executable,'-u','scripts/kaggle/multi_t4_runner.py','--unified-417','--ranges',RANGES,'--workdir',str(BASE),'--hours',str(hours),'--workers',str(MAX_GPU_WORKERS),'--afdseg-commit',AFDSEG_COMMIT,'--transunet-commit',TRANSUNET_COMMIT]
+cmd=[sys.executable,'-u','scripts/kaggle/multi_t4_runner.py','--unified-411','--ranges',RANGES,'--workdir',str(BASE),'--hours',str(hours),'--workers',str(MAX_GPU_WORKERS),'--afdseg-commit',AFDSEG_COMMIT,'--transunet-commit',TRANSUNET_COMMIT]
 if PLAN_ONLY:cmd+=['--plan-only']
 if PREFLIGHT_ONLY:cmd+=['--preflight-only']
 if RUN_REVIEWER_ANALYSES:cmd+=['--analyses']
@@ -67,7 +66,7 @@ if not PLAN_ONLY:
     os.chdir(WORK)
     # Small metadata bundle. Large checkpoints are exported per experiment to avoid a second full copy of every run.
     metadata=[p for p in BASE.glob('*.json')]+list(BASE.glob('*.csv'))+list((BASE/'upstream').glob('*.json'))+list((BASE/'dataset_audits').glob('*.json'))
-    archive=WORK/'BT_UNET_AUTO417_METADATA.zip'
+    archive=WORK/'BT_UNET_AUTO411_METADATA.zip'
     with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_DEFLATED) as z:
         for p in metadata:z.write(p,p.relative_to(BASE))
     display(FileLink(archive.name))
