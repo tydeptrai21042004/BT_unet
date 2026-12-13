@@ -1,8 +1,40 @@
 from pathlib import Path
-import importlib, copy, os, json
+import importlib, sys
 from torch import nn
 from src.models.registry import register_model
 from .source417 import source, binary, resolve_source_config
+
+def _import_afdseg(root):
+    """Resolve the author checkout's outdated SegFormer import without editing it."""
+    root = Path(root).resolve()
+
+    def checked(name):
+        module = importlib.import_module(name)
+        origin = getattr(module, '__file__', None)
+        locations = [origin] if origin else list(getattr(module, '__path__', ()))
+        if not locations or not all(Path(p).resolve().is_relative_to(root) for p in locations):
+            raise RuntimeError(f'Upstream module collision: {name}')
+        return module
+
+    nets = checked('nets')
+    try:
+        checked('nets.TSFormer.segformer')
+    except ModuleNotFoundError as exc:
+        if exc.name not in ('nets.TSFormer', 'nets.TSFormer.segformer'):
+            raise
+        # The public checkout stores the original module under nets/FHNet.
+        package = checked('nets.FHNet')
+        segformer = checked('nets.FHNet.segformer')
+        aliases = {'nets.TSFormer': package, 'nets.TSFormer.segformer': segformer}
+        for name, module in aliases.items():
+            if name in sys.modules and sys.modules[name] is not module:
+                raise RuntimeError(f'Upstream module collision: {name}')
+        if hasattr(nets, 'TSFormer') and nets.TSFormer is not package:
+            raise RuntimeError('Upstream module collision: nets.TSFormer')
+        sys.modules.update(aliases)
+        nets.TSFormer = package
+    return checked('nets.FHNet.TSFormer')
+
 
 @register_model('afdseg')
 class AFDSeg(nn.Module):
@@ -11,8 +43,7 @@ class AFDSeg(nn.Module):
         locked=resolve_source_config('afdseg',{'source_dir':source_dir,'source_commit':source_commit})
         root=source('afdseg',locked['source_dir'],locked['source_commit'])
         if (in_channels,num_classes,image_size)!=(3,1,352): raise ValueError('AUTO417 AFD-Seg contract')
-        mod=importlib.import_module('nets.FHNet.TSFormer')
-        if not Path(mod.__file__).resolve().is_relative_to(root): raise RuntimeError('Upstream module collision')
+        mod=_import_afdseg(root)
         # Preserve both author branches; disable author-local pretrained path.
         self.net=mod.TLGFormer(num_classes=2,pretrained=None,img_size=352)
         # Upstream TSFormer sets decoder base to 7 (224/32) unconditionally.
