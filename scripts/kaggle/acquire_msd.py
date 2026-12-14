@@ -47,7 +47,7 @@ def acquire(dataset,base,source=None):
         mask=np.asarray(y.dataobj)
         if not np.isfinite(mask).all() or not set(np.unique(mask)).issubset({0,1,2}) or not (mask>0).any():raise ValueError(f'Invalid label {mp}')
         if not np.isfinite(np.asarray(x.dataobj)).all():raise ValueError(f'Nonfinite image {ip}')
-        rows.append({'id':ip.name.removesuffix('.nii.gz'),'image':str(ip),'mask':str(mp),'image_sha256':sha(ip),'mask_sha256':sha(mp),'spacing_dhw':list(spacing[::-1]),'units':units})
+        rows.append({'id':ip.name.removesuffix('.nii.gz'),'image':str(ip),'mask':str(mp),'image_sha256':sha(ip),'mask_sha256':sha(mp),'spacing_dhw':[float(v) for v in spacing[::-1]],'units':units})
     if len(rows)!=n or len({r['id'] for r in rows})!=n or len({r['image_sha256'] for r in rows})!=n:raise ValueError(f'{task} expected {n} unique labeled patients')
     rows.sort(key=lambda r:r['id']);random.Random(42).shuffle(rows)
     split={'train':rows[:nt],'val':rows[nt:nt+nv],'test':rows[nt+nv:]}

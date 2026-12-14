@@ -212,10 +212,29 @@ def print_paper_result(record, total=165):
     print('[LATEX SIX CELLS] ' + ' & '.join('\\(' + record[k] + '\\)' for k in MAIN), flush=True)
 
 
+def _evidence_json_default(value):
+    """Convert numeric NumPy evidence to native JSON values; reject unknown types."""
+    import numpy as np
+    if isinstance(value, np.bool_):
+        return bool(value)
+    if isinstance(value, np.integer):
+        return int(value)
+    if isinstance(value, np.floating):
+        return float(value)
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    raise TypeError(f'Object of type {type(value).__name__} is not JSON serializable')
+
+
 def write_evidence_json(path, obj):
-    """Atomic JSON for AUTO417 receipts; no change to legacy exports."""
-    path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
-    tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps(obj,indent=2,allow_nan=False));tmp.replace(path)
+    """Atomic strict JSON for AUTO417 receipts; no change to legacy exports."""
+    path = Path(path)
+    # Validate before creating a temporary file. Keep NaN/Inf forbidden.
+    payload = json.dumps(obj, indent=2, allow_nan=False, default=_evidence_json_default)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix('.tmp')
+    tmp.write_text(payload, encoding='utf-8')
+    tmp.replace(path)
 
 def validate_auto417_summary(index, spec, summary):
     if summary.get('model') != spec['model'] or summary.get('input_resolution') != int(spec['image_size']):
