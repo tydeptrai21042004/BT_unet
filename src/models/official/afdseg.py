@@ -1,5 +1,5 @@
 from pathlib import Path
-import importlib, sys, inspect, types
+import ast, importlib, importlib.util, sys, inspect, types
 from torch import nn
 from src.models.registry import register_model
 from .source417 import source, binary, resolve_source_config
@@ -15,6 +15,45 @@ def _import_afdseg(root):
         if not locations or not all(Path(p).resolve().is_relative_to(root) for p in locations):
             raise RuntimeError(f'Upstream module collision: {name}')
         return module
+
+    def transim_network():
+        name = 'nets.Transim.network'
+        try:
+            return checked(name)
+        except ModuleNotFoundError as exc:
+            if exc.name != 'nets.Transim.sample':
+                raise
+        # The pinned author source imports three unused symbols from an
+        # absent file. Execute the original module with only that import
+        # removed; do not provide fake sample functions or replace layers.
+        parent = checked('nets.Transim')
+        spec = importlib.util.find_spec(name)
+        expected = root / 'nets' / 'Transim' / 'network.py'
+        if spec is None or not spec.origin or Path(spec.origin).resolve() != expected.resolve():
+            raise RuntimeError('Unexpected AFD-Seg network source')
+        if name in sys.modules or hasattr(parent, 'network'):
+            raise RuntimeError('Upstream module collision: ' + name)
+        tree = ast.parse(expected.read_bytes(), filename=str(expected))
+        matches = [node for node in tree.body if isinstance(node, ast.ImportFrom)
+                   and node.level == 0 and node.module == 'nets.Transim.sample']
+        names = {'CSDN_Tem', 'CSDN_Temd', 'Hist_adjust'}
+        if (len(matches) != 1 or len(matches[0].names) != len(names)
+                or {a.name for a in matches[0].names} != names
+                or any(a.asname for a in matches[0].names)
+                or any(isinstance(node, ast.Name) and node.id in names
+                       for node in ast.walk(tree))):
+            raise ImportError('Cannot safely omit AFD-Seg sample import: upstream source differs or uses its symbols')
+        tree.body.remove(matches[0])
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        try:
+            exec(compile(tree, str(expected), 'exec'), module.__dict__)
+        except BaseException:
+            sys.modules.pop(name, None)
+            raise
+        parent.network = module
+        print('[AFDSEG COMPAT] Removed unused nets.Transim.sample import in memory', flush=True)
+        return checked(name)
 
     nets = checked('nets')
     try:
@@ -41,7 +80,7 @@ def _import_afdseg(root):
     except ModuleNotFoundError as exc:
         if exc.name != 'nets.BuildRT':
             raise
-        donor = checked('nets.Transim.network')
+        donor = transim_network()
         cba = donor.CBA
         if not inspect.isclass(cba) or not issubclass(cba, nn.Module):
             raise TypeError('Unexpected upstream CBA type')
@@ -58,7 +97,13 @@ def _import_afdseg(root):
         print('[AFDSEG COMPAT] nets.BuildRT.CBA -> nets.Transim.network.CBA', flush=True)
     if not hasattr(buildrt, 'CBA'):
         raise ImportError('Upstream nets.BuildRT does not provide CBA')
-    return checked('nets.FHNet.TSFormer')
+    try:
+        return checked('nets.FHNet.TSFormer')
+    except ModuleNotFoundError as exc:
+        if exc.name != 'nets.Transim.sample':
+            raise
+        transim_network()
+        return checked('nets.FHNet.TSFormer')
 
 
 @register_model('afdseg')

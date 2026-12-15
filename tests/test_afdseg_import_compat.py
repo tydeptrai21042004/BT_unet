@@ -126,3 +126,46 @@ def test_model_preflight_blocks_only_failed_model(tmp_path, monkeypatch):
     assert calls == ['afd1', 'trans1']
     assert set(blocked) == {'afdseg'}
     assert 'shared import error' in blocked['afdseg']
+
+
+def test_missing_unused_sample_import(checkout):
+    import torch
+    donor = checkout / 'nets' / 'Transim' / 'network.py'
+    donor.write_text('from nets.Transim.sample import CSDN_Tem, \\\n    CSDN_Temd, Hist_adjust\n' + donor.read_text() +
+                     '\nclass LowFR(nn.Module):\n    def forward(self, x): return x\n'
+                     '\nclass DF(nn.Module):\n    def forward(self, x): return x\n')
+    # Both branches must import the same actual author module, not a CBA-only stub.
+    tsformer = checkout / 'nets' / 'FHNet' / 'TSFormer.py'
+    tsformer.write_text(tsformer.read_text() + '\nfrom nets.Transim.network import LowFR, DF\n')
+    before = digest(checkout)
+    mod = _import_afdseg(checkout)
+    original = sys.modules['nets.Transim.network']
+    assert mod.CBA is original.CBA
+    assert mod.LowFR is original.LowFR and mod.DF is original.DF
+    assert 'nets.Transim.sample' not in sys.modules
+    x = torch.randn(2, 3, 8, 8, requires_grad=True)
+    mod.CBA(3, 4)(x).mean().backward()
+    assert x.grad is not None
+    assert _import_afdseg(checkout) is mod
+    assert digest(checkout) == before
+
+
+def test_missing_sample_used_is_not_bypassed(checkout):
+    donor = checkout / 'nets' / 'Transim' / 'network.py'
+    donor.write_text('from nets.Transim.sample import CSDN_Tem, CSDN_Temd, Hist_adjust\n'
+                     + donor.read_text() + '\ndef needs_sample(x): return Hist_adjust(x)\n')
+    with pytest.raises(ImportError, match='Cannot safely omit'):
+        _import_afdseg(checkout)
+    assert 'nets.Transim.network' not in sys.modules
+    assert 'nets.BuildRT' not in sys.modules
+
+
+def test_missing_sample_with_real_buildrt(checkout):
+    (checkout / 'nets' / 'BuildRT.py').write_text('class CBA: pass\n')
+    donor = checkout / 'nets' / 'Transim' / 'network.py'
+    donor.write_text('from nets.Transim.sample import CSDN_Tem, CSDN_Temd, Hist_adjust\n' + donor.read_text())
+    tsformer = checkout / 'nets' / 'FHNet' / 'TSFormer.py'
+    tsformer.write_text(tsformer.read_text() + '\nimport nets.Transim.network\n')
+    mod = _import_afdseg(checkout)
+    assert mod.CBA.__module__ == 'nets.BuildRT'
+    assert 'nets.Transim.network' in sys.modules
