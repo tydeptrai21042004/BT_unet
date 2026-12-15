@@ -1,11 +1,11 @@
 from pathlib import Path
-import importlib, sys
+import importlib, sys, inspect, types
 from torch import nn
 from src.models.registry import register_model
 from .source417 import source, binary, resolve_source_config
 
 def _import_afdseg(root):
-    """Resolve the author checkout's outdated SegFormer import without editing it."""
+    """Resolve known author-checkout imports without editing upstream files."""
     root = Path(root).resolve()
 
     def checked(name):
@@ -33,6 +33,31 @@ def _import_afdseg(root):
             raise RuntimeError('Upstream module collision: nets.TSFormer')
         sys.modules.update(aliases)
         nets.TSFormer = package
+    # The pinned public TSFormer imports a missing nets.BuildRT.CBA.
+    # Reuse the author's own CBA, not a locally invented layer. Preserve a
+    # genuine BuildRT module if a newer upstream revision provides one.
+    try:
+        buildrt = checked('nets.BuildRT')
+    except ModuleNotFoundError as exc:
+        if exc.name != 'nets.BuildRT':
+            raise
+        donor = checked('nets.Transim.network')
+        cba = donor.CBA
+        if not inspect.isclass(cba) or not issubclass(cba, nn.Module):
+            raise TypeError('Unexpected upstream CBA type')
+        inspect.signature(cba).bind(in_planes=64, out_planes=256)
+        if hasattr(nets, 'BuildRT'):
+            raise RuntimeError('Upstream module collision: nets.BuildRT')
+        # Only expose the missing symbol. Keep its original class identity.
+        buildrt = types.ModuleType('nets.BuildRT')
+        buildrt.__file__ = donor.__file__
+        buildrt.__package__ = 'nets'
+        buildrt.CBA = cba
+        sys.modules['nets.BuildRT'] = buildrt
+        nets.BuildRT = buildrt
+        print('[AFDSEG COMPAT] nets.BuildRT.CBA -> nets.Transim.network.CBA', flush=True)
+    if not hasattr(buildrt, 'CBA'):
+        raise ImportError('Upstream nets.BuildRT does not provide CBA')
     return checked('nets.FHNet.TSFormer')
 
 

@@ -14,7 +14,7 @@ PREFLIGHT_ONLY = False
 RUN_REVIEWER_ANALYSES = False
 SAVE_RECOVERY_ZIPS = True
 REPO_COMMIT = os.getenv('BT_AUTO411_COMMIT', '')
-AFDSEG_COMMIT = ''
+AFDSEG_COMMIT = '10354fb72c59717da1e520100f0412cf1b14a6f5'  # verified import layout
 TRANSUNET_COMMIT = ''
 IMPORT_RESULTS_DIR = ''  # optional; never required for a fresh experiment
 EXPORT_RESERVE_HOURS = 20 / 60
@@ -99,11 +99,11 @@ for key in list(ENV):
         ENV.pop(key, None)
 ENV.update(PYTHONUNBUFFERED='1', BT_UNET_COMMIT=COMMIT, OMP_NUM_THREADS='2', MKL_NUM_THREADS='2')
 if not PLAN_ONLY:
-    print('[STEP 2] Install dependencies and run MRI regression checks', flush=True)
+    print('[STEP 2] Install dependencies and run MRI / AFD-Seg regression checks', flush=True)
     run([sys.executable,'-m','pip','install','-q','-r','requirements.txt','-r','requirements/revision.txt','-r','requirements/auto417.txt'], cwd=REPO, timeout=1800)
     # Real NIfTI fixture must run on Kaggle, not silently skip for missing nibabel.
     run([sys.executable,'-c','import nibabel'], cwd=REPO, env=ENV, timeout=60)
-    run([sys.executable,'-m','pytest','-q','tests/test_msd_json_regression.py'], cwd=REPO, env=ENV, timeout=180)
+    run([sys.executable,'-m','pytest','-q','tests/test_msd_json_regression.py','tests/test_afdseg_import_compat.py'], cwd=REPO, env=ENV, timeout=180)
     run([sys.executable,'-c','import torch; assert torch.cuda.is_available(), "Enable Kaggle GPU"; print("GPUs:", torch.cuda.device_count()); print([torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())])'], cwd=REPO, env=ENV, timeout=60)
 
 print('[STEP 3] Auto-download, train, evaluate', flush=True)
@@ -175,3 +175,9 @@ else:
     print('[ALL SELECTED EXPERIMENTS COMPLETED]')
 if result.returncode:
     print('[WARNING] Runner failed or deferred work. Keep exported results and logs.')
+
+# The notebook wrapper waits for this process; export first, then report truthfully.
+if result.returncode:
+    raise SystemExit(result.returncode if result.returncode > 0 else 1)
+if not (PLAN_ONLY or PREFLIGHT_ONLY) and remaining:
+    raise SystemExit(1)

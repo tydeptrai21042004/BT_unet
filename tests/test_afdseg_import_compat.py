@@ -19,7 +19,10 @@ def checkout(tmp_path, monkeypatch):
     folder = tmp_path / 'nets' / 'FHNet'
     folder.mkdir(parents=True)
     (folder / 'segformer.py').write_text('class TransformerBlock: pass\n')
-    (folder / 'TSFormer.py').write_text('from nets.TSFormer.segformer import *\nclass TLGFormer: pass\n')
+    donor = tmp_path / 'nets' / 'Transim'
+    donor.mkdir()
+    (donor / 'network.py').write_text('from torch import nn\nclass CBA(nn.Module):\n    def __init__(self, in_planes, out_planes, kernel=3, stride=1):\n        super().__init__()\n        self.layer = nn.Conv2d(in_planes, out_planes, kernel, stride, kernel//2)\n    def forward(self, x): return self.layer(x)\n')
+    (folder / 'TSFormer.py').write_text('from nets.TSFormer.segformer import *\nfrom nets.BuildRT import CBA\nclass TLGFormer: pass\n')
     try:
         yield tmp_path
     finally:
@@ -66,3 +69,60 @@ def test_collision_detected(checkout, monkeypatch):
     monkeypatch.setitem(sys.modules, 'nets', foreign)
     with pytest.raises(RuntimeError, match='Upstream module collision'):
         _import_afdseg(checkout)
+
+
+def test_buildrt_uses_original_class(checkout):
+    import torch
+    before = digest(checkout)
+    mod = _import_afdseg(checkout)
+    donor = sys.modules['nets.Transim.network']
+    assert mod.CBA is donor.CBA
+    assert sys.modules['nets.BuildRT'].CBA is donor.CBA
+    x = torch.randn(2, 3, 8, 8, requires_grad=True)
+    y = mod.CBA(in_planes=3, out_planes=4)(x)
+    assert y.shape == (2, 4, 8, 8)
+    y.mean().backward()
+    assert x.grad is not None
+    assert _import_afdseg(checkout) is mod
+    assert digest(checkout) == before
+
+
+def test_real_buildrt_is_preferred(checkout):
+    (checkout / 'nets' / 'BuildRT.py').write_text('class CBA: pass\n')
+    mod = _import_afdseg(checkout)
+    assert mod.CBA.__module__ == 'nets.BuildRT'
+    assert 'nets.Transim.network' not in sys.modules
+
+
+def test_donor_missing_dependency_propagates(checkout):
+    (checkout / 'nets' / 'Transim' / 'network.py').write_text('import absent_cba_dependency\n')
+    with pytest.raises(ModuleNotFoundError, match='absent_cba_dependency'):
+        _import_afdseg(checkout)
+    assert 'nets.BuildRT' not in sys.modules
+
+
+def test_buildrt_collision(checkout, monkeypatch):
+    import types
+    foreign = types.ModuleType('nets.BuildRT')
+    foreign.__file__ = str(checkout.parent / 'foreign' / 'BuildRT.py')
+    monkeypatch.setitem(sys.modules, 'nets.BuildRT', foreign)
+    with pytest.raises(RuntimeError, match='Upstream module collision'):
+        _import_afdseg(checkout)
+
+
+def test_model_preflight_blocks_only_failed_model(tmp_path, monkeypatch):
+    from scripts.kaggle import pending417
+    rows = [dict(id='afd1', model='afdseg', dataset='kvasir_seg', experiment_number='364'),
+            dict(id='afd2', model='afdseg', dataset='kvasir_seg', experiment_number='365'),
+            dict(id='trans1', model='transunet', dataset='kvasir_seg', experiment_number='385')]
+    calls = []
+    def profile(row, *args):
+        calls.append(row['id'])
+        if row['model'] == 'afdseg':
+            raise RuntimeError('shared import error')
+    monkeypatch.setattr(pending417, 'profile_configuration', profile)
+    blocked = {}
+    pending417.preflight_models(rows, tmp_path, 0, {'afdseg': None, 'transunet': None}, blocked)
+    assert calls == ['afd1', 'trans1']
+    assert set(blocked) == {'afdseg'}
+    assert 'shared import error' in blocked['afdseg']

@@ -96,6 +96,53 @@ def run_analyses(row,base,out,env,deadline):
             command([PYTHON,'scripts/revision/evaluate_revision.py','--checkpoint',ckpt,'--dataset',ds,'--data-root',base/'data','--device','cuda:0','--corruption',kind,'--severity',severity,'--seed',42,'--output-dir',folder],logs/f'{kind}_{severity}.log',deadline,env)
     write_json(dest/'complete.json',{'status':'completed','checkpoint_sha256':sha(ckpt),'note':'new baseline analyses only; historical evidence not fabricated'})
 
+def profile_configuration(row,base,gpu,deadline,sources):
+    """Validate a real minibatch and persist the exact successful training config."""
+    import yaml
+    out=base/'experiments'/row['id'];out.mkdir(parents=True,exist_ok=True)
+    source,commit=sources[row['model']];cfgpath=out/'config.yaml';profile=out/'profile.json'
+    if cfgpath.exists():
+        cfg=yaml.safe_load(cfgpath.read_text())
+        expected=config(row,base,out,source,commit,int(cfg['data']['batch_size']))
+        if cfg!=expected:raise ValueError('Resume configuration mismatch')
+        report=json.loads(profile.read_text())
+        if report.get('status')!='real_minibatch_forward_backward_optimizer_pass' or report.get('model')!=row['model'] or report.get('upstream_commit')!=commit:
+            raise ValueError('Missing or mismatched real-minibatch profile')
+        return cfg
+    for batch in (6,3,2,1):
+        cfg=config(row,base,out,source,commit,batch);candidate=out/'candidate.yaml';candidate.write_text(yaml.safe_dump(cfg,sort_keys=False))
+        # Do not interpret stale OOM text from an earlier attempt as this attempt.
+        log=out/'logs'/f'profile_b{batch}.log'
+        if log.exists():
+            index=1
+            while log.with_suffix(f'.previous{index}.log').exists():index+=1
+            log.rename(log.with_suffix(f'.previous{index}.log'))
+        try:command([PYTHON,'-m','scripts.revision.validate_auto417_baseline','--config',candidate,'--output',profile],log,deadline,env_for(gpu))
+        except RuntimeError as exc:
+            if 'out of memory' in str(exc).lower() and batch!=1:continue
+            raise
+        candidate.replace(cfgpath);return cfg
+    raise RuntimeError('No successful minibatch profile')
+
+
+def preflight_models(rows,base,deadline,sources,blocked):
+    """Run one real GPU profile per requested model before launching workers.
+
+    A shared failure defers that model's pending jobs, not historical results or
+    independent models. Never publish a profile as an experimental result.
+    """
+    for model in sorted(sources):
+        candidates=[r for r in rows if r['model']==model and r['dataset'] not in blocked and model not in blocked and not valid_completion(base/'experiments'/r['id'],r)]
+        if not candidates:continue
+        row=candidates[0]
+        try:
+            profile_configuration(row,base,0,deadline,sources)
+            print('[MODEL PREFLIGHT PASSED]',model,row['experiment_number'],flush=True)
+        except Exception as exc:
+            blocked[model]=f'GPU preflight failed for ID {row["experiment_number"]}: {exc}'
+            print('[MODEL PREFLIGHT BLOCKED]',model,traceback.format_exc(),flush=True)
+
+
 def process(row,base,gpu,deadline,sources,audits,analyses):
     out=base/'experiments'/row['id'];out.mkdir(parents=True,exist_ok=True)
     if valid_completion(out,row):
@@ -107,20 +154,8 @@ def process(row,base,gpu,deadline,sources,audits,analyses):
         command([PYTHON,'scripts/revision/run_volumetric.py','--auto417','--row',json.dumps(row),'--split',base/'dataset_audits'/(ds+'_split.json'),'--output',out],logs/'3d.log',deadline,env)
         means=json.loads((out/'test_summary.json').read_text());files=['best.pt','recovery.pt','identity.json','history.json','per_volume.csv','test_summary.json'];protocol='native_3d_separate_metrics'
     else:
-        import yaml
-        source,commit=sources[model];cfgpath=out/'config.yaml';profile=out/'profile.json'
-        # Profile real data before expensive training; try permitted micro-batches only.
-        if cfgpath.exists():
-            cfg=yaml.safe_load(cfgpath.read_text()); expected=config(row,base,out,source,commit,int(cfg['data']['batch_size']))
-            if cfg!=expected:raise ValueError('Resume configuration mismatch')
-        else:
-            for batch in (6,3,2,1):
-                cfg=config(row,base,out,source,commit,batch);candidate=out/'candidate.yaml';candidate.write_text(yaml.safe_dump(cfg,sort_keys=False))
-                try:command([PYTHON,'-m','scripts.revision.validate_auto417_baseline','--config',candidate,'--output',profile],logs/f'profile_b{batch}.log',deadline,env)
-                except RuntimeError as exc:
-                    if 'out of memory' in str(exc).lower() and batch!=1:continue
-                    raise
-                candidate.replace(cfgpath);break
+        cfgpath=out/'config.yaml'
+        profile_configuration(row,base,gpu,deadline,sources)
         auditfile=out/'dataset_audit.json'
         if auditfile.exists() and json.loads(auditfile.read_text())!=audits[ds]:raise ValueError('Prepared dataset identity changed')
         write_json(auditfile,audits[ds])
@@ -191,9 +226,10 @@ def main():
                 command([PYTHON,'-m','scripts.kaggle.acquire_msd','--dataset',ds,'--base',base/'msd','--output',base/'dataset_audits'/(ds+'_split.json')],base/'dataset_logs'/(ds+'.log'),deadline)
             else:audits[ds]=prepare_2d(ds,base,deadline)
         except Exception as exc:blocked[ds]=str(exc);print('[DATA BLOCKED]',ds,traceback.format_exc(),flush=True)
+    # Test actual source, forward/backward, optimizer, inference and reload before parallel jobs.
+    preflight_models(rows,base,deadline,sources,blocked)
     write_json(base/'blocked.json',blocked)
     if a.preflight_only:
-        # This mode validates sources and real datasets only; full GPU smoke occurs before training.
         return int(bool(blocked))
     jobs=[r for r in rows if r['dataset'] not in blocked and r['model'] not in blocked]
     # Each worker dynamically obtains next job; independent GPUs, immutable data.
