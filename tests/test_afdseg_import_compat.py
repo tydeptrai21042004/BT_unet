@@ -169,3 +169,52 @@ def test_missing_sample_with_real_buildrt(checkout):
     mod = _import_afdseg(checkout)
     assert mod.CBA.__module__ == 'nets.BuildRT'
     assert 'nets.Transim.network' in sys.modules
+
+
+def test_reconstructed_resnet_stage_contract():
+    import torch
+    from src.models.official.afdseg import _resnet50_stages
+    stages = _resnet50_stages(None)
+    assert len(stages) == 5
+    x = torch.zeros(1, 3, 64, 64)
+    expected = [(64,32), (256,16), (512,8), (1024,4), (2048,2)]
+    with torch.no_grad():
+        for layer, (c, side) in zip(stages, expected):
+            x = layer.eval()(x)
+            assert tuple(x.shape) == (1,c,side,side)
+    with pytest.raises(ValueError, match='random initialization'):
+        _resnet50_stages('nonexistent_weights.pt')
+
+
+def test_legacy_cba_argument_translation(checkout):
+    import torch
+    from src.models.official.afdseg import _legacy_cba
+    _import_afdseg(checkout)
+    donor = sys.modules['nets.Transim.network'].CBA
+    conv = _legacy_cba(donor)(k=3,c=5,outc=7,p=1)
+    assert isinstance(conv, donor)
+    x = torch.randn(2,5,8,8,requires_grad=True)
+    y = conv(x)
+    assert tuple(y.shape) == (2,7,8,8)
+    y.mean().backward()
+    assert x.grad is not None
+    with pytest.raises(ValueError, match='padding'):
+        _legacy_cba(donor)(k=3,c=5,outc=7,p=0)
+
+
+def test_unknown_backbone_source_rejected(checkout):
+    folder = checkout / 'nets' / 'FHNet'
+    (folder / '_seg.py').write_text('from nets.backbone import resnet50\n')
+    target = folder / 'TSFormer.py'
+    target.write_text(target.read_text() + '\nfrom nets.FHNet import _seg\n')
+    with pytest.raises(ImportError, match='Unknown AFD-Seg source'):
+        _import_afdseg(checkout)
+    assert 'nets.backbone' not in sys.modules
+
+
+def test_real_backbone_module_preferred(checkout):
+    (checkout / 'nets/backbone.py').write_text('def resnet50(): return 50\n')
+    target = checkout / 'nets/FHNet/TSFormer.py'
+    target.write_text(target.read_text()+'\nfrom nets.backbone import resnet50\n')
+    mod = _import_afdseg(checkout)
+    assert mod.resnet50.__module__ == 'nets.backbone'

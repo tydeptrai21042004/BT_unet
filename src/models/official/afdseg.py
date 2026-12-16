@@ -1,8 +1,42 @@
 from pathlib import Path
-import ast, importlib, importlib.util, sys, inspect, types
+import ast, hashlib, importlib, importlib.util, sys, inspect, types
 from torch import nn
 from src.models.registry import register_model
 from .source417 import source, binary, resolve_source_config
+
+# Exact normalized text hashes from the supplied incomplete author archive.
+_SEG_SHA = '9148830a57cb3ff18489e6791207d68ff80d744895d99fbe79f82948f015aeee'
+_NETWORK_SHA = '5994f09961e6f3258e765e27d01b2be746985a6c5f3eb623c2443140e617c9c9'
+RECONSTRUCTED_VARIANT = 'AFD-Seg reconstructed public-source variant (not faithful published reproduction)'
+
+
+def _sha_text(path):
+    return hashlib.sha256(Path(path).read_text(encoding='utf-8').encode('utf-8')).hexdigest()
+
+
+def _resnet50_stages(pretrained=None):
+    """Reconstruct the missing author factory's observable five-stage contract.
+
+    Standard torchvision ResNet-50, no classifier, no implicit weights download.
+    _Seg registers the returned stages individually as layer1 ... layer5.
+    """
+    from torchvision.models import resnet50
+    if pretrained is not None and pretrained is not False:
+        raise ValueError('Reconstructed AFD-Seg uses random initialization only')
+    net = resnet50(weights=None)
+    return [nn.Sequential(net.conv1, net.bn1, net.relu),
+            nn.Sequential(net.maxpool, net.layer1),
+            net.layer2, net.layer3, net.layer4]
+
+
+def _legacy_cba(donor):
+    """Translate the missing CNN CBA interface to the available author's CBA."""
+    def cba(*, k, c, outc, p):
+        if p != k // 2:
+            raise ValueError('Unexpected AFD-Seg CBA padding')
+        return donor(in_planes=c, out_planes=outc, kernel=k, stride=1)
+    return cba
+
 
 def _import_afdseg(root):
     """Resolve known author-checkout imports without editing upstream files."""
@@ -97,13 +131,36 @@ def _import_afdseg(root):
         print('[AFDSEG COMPAT] nets.BuildRT.CBA -> nets.Transim.network.CBA', flush=True)
     if not hasattr(buildrt, 'CBA'):
         raise ImportError('Upstream nets.BuildRT does not provide CBA')
-    try:
-        return checked('nets.FHNet.TSFormer')
-    except ModuleNotFoundError as exc:
-        if exc.name != 'nets.Transim.sample':
-            raise
-        transim_network()
-        return checked('nets.FHNet.TSFormer')
+    repaired = set()
+    while True:
+        try:
+            return checked('nets.FHNet.TSFormer')
+        except ModuleNotFoundError as exc:
+            if exc.name in repaired:
+                raise
+            repaired.add(exc.name)
+            if exc.name == 'nets.Transim.sample':
+                transim_network()
+            elif exc.name == 'nets.backbone':
+                # There is no original resnet50 in the supplied author's tree.
+                # Enforce exact known calling code before reconstructing the ABI.
+                if (_sha_text(root / 'nets/FHNet/_seg.py') != _SEG_SHA
+                        or _sha_text(root / 'nets/Transim/network.py') != _NETWORK_SHA):
+                    raise ImportError('Unknown AFD-Seg source; refusing unverified backbone reconstruction') from exc
+                if 'nets.backbone' in sys.modules or hasattr(nets, 'backbone'):
+                    raise RuntimeError('Upstream module collision: nets.backbone')
+                donor = transim_network()
+                alias = types.ModuleType('nets.backbone')
+                alias.__file__ = donor.__file__
+                alias.__package__ = 'nets'
+                alias.resnet50 = _resnet50_stages
+                alias.CBA = _legacy_cba(donor.CBA)
+                alias.reconstructed_variant = RECONSTRUCTED_VARIANT
+                sys.modules['nets.backbone'] = alias
+                nets.backbone = alias
+                print('[AFDSEG RECONSTRUCTION]', RECONSTRUCTED_VARIANT, flush=True)
+            else:
+                raise
 
 
 @register_model('afdseg')
@@ -116,6 +173,9 @@ class AFDSeg(nn.Module):
         mod=_import_afdseg(root)
         # Preserve both author branches; disable author-local pretrained path.
         self.net=mod.TLGFormer(num_classes=2,pretrained=None,img_size=352)
+        self.implementation_variant = getattr(sys.modules.get('nets.backbone'),
+                                              'reconstructed_variant',
+                                              'AFD-Seg controlled public-source variant')
         # Upstream TSFormer sets decoder base to 7 (224/32) unconditionally.
         # Adapt only parameter-free reshape grids, preserving all learned weights.
         for i,side in ((3,11),(2,22),(1,44),(0,88)):
@@ -123,8 +183,13 @@ class AFDSeg(nn.Module):
             if tuple(layer.input_resolution) not in [(side,side),(side*7//11,side*7//11)]: raise ValueError('Unexpected upstream decoder grid')
             layer.input_resolution=(side,side)
     def forward(self,x):
+        # Inference in the author code uses only cseg. The two branches are
+        # independent; skip the unused transformer at eval to reduce memory.
+        if not self.training:
+            c, *_ = self.net.segmodel(x)
+            return binary(c, x)
         c,t,cf,tf=self.net(x)
         main=binary(c,x); aux=binary(t,x)
         # Official evaluation uses cseg. Both branches receive segmentation supervision.
         # No claim to reproduce author feature-distillation loss.
-        return {'main':main,'aux':[aux]} if self.training else main
+        return {'main':main,'aux':[aux]}
