@@ -94,6 +94,12 @@ def main() -> None:
         raise ValueError("Require 0 < train_ratio, 0 <= val_ratio, and train_ratio + val_ratio < 1")
 
     data_root = Path(args.data_root)
+    if dataset_name == "bus_bra":
+        if args.output_dir or args.seed != 42 or args.strategy != "random" or args.train_ratio != 0.8 or args.val_ratio != 0.1:
+            raise ValueError("BUS-BRA uses the fixed, validated author-fold split; custom split options are not supported.")
+        from scripts.kaggle.busbra_acquire import verify_prepared
+        print(json.dumps(verify_prepared(data_root), indent=2))
+        return
     image_dir = _resolve_image_dir(data_root, dataset_name=dataset_name, image_size=args.image_size)
     ids = _collect_ids(image_dir)
     if len(ids) < 3:

@@ -428,6 +428,13 @@ def main() -> None:
     dataset_name = normalize_dataset_name(args.dataset)
     spec = get_dataset_spec(dataset_name)
     data_root = Path(args.data_root)
+    if dataset_name == "bus_bra":
+        if args.image_size != 352 or args.source_dir or args.download_url:
+            raise ValueError("BUS-BRA requires the pinned official ZIP, 352 input; use --zip-path or automatic download.")
+        from scripts.kaggle.busbra_acquire import prepare
+        import json
+        print(json.dumps(prepare(data_root / "busbra_cache", args.zip_path or os.getenv("BT_BUSBRA_ARCHIVE"), data_root), indent=2))
+        return
     raw_root = data_root / "raw" / spec.canonical_dir
     processed_root = data_root / "processed" / dataset_name
     processed_images = processed_root / f"images_{args.image_size}"

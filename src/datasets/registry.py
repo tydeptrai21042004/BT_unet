@@ -16,6 +16,13 @@ class DatasetSpec:
 
 
 DATASET_SPECS = {
+    "bus_bra": DatasetSpec(
+        name="bus_bra", aliases=("bus_bra", "bus-bra", "busbra"),
+        canonical_dir="BUS-BRA",
+        default_download_url="https://zenodo.org/records/8231412/files/BUSBRA.zip?download=1",
+        official_source_url="https://zenodo.org/records/8231412",
+        description="BUS-BRA breast ultrasound lesion segmentation (validated preparation via scripts.kaggle.busbra_acquire).",
+    ),
     "ph2": DatasetSpec(name="ph2", aliases=("ph2", "ph-2", "ph_2"), canonical_dir="PH2", official_source_url="https://www.fc.up.pt/addi/ph2%20database.html", description="PH2 dermoscopy: 200 expert lesion masks."),
     "isic2018": DatasetSpec(name="isic2018", aliases=("isic2018", "isic-2018", "isic_2018"),
         canonical_dir="ISIC2018", default_download_url="https://huggingface.co/datasets/medicalai/MedSegDB/resolve/main/ISIC2018.zip",
